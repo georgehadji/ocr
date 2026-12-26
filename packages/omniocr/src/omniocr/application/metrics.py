@@ -21,7 +21,7 @@ class RegressionBaseline:
             raise ValueError("regression metrics must not be negative")
 
 
-def _edit_distance(reference: Sequence[Token], hypothesis: Sequence[Token]) -> int:
+def edit_distance(reference: Sequence[Token], hypothesis: Sequence[Token]) -> int:
     previous = list(range(len(hypothesis) + 1))
     for reference_index, reference_character in enumerate(reference, start=1):
         current = [reference_index]
@@ -42,7 +42,7 @@ def character_error_rate(reference: str, hypothesis: str) -> float:
     normalized_hypothesis = unicodedata.normalize("NFC", hypothesis)
     if not normalized_reference:
         return 0.0 if not normalized_hypothesis else 1.0
-    return _edit_distance(normalized_reference, normalized_hypothesis) / len(normalized_reference)
+    return edit_distance(normalized_reference, normalized_hypothesis) / len(normalized_reference)
 
 
 def word_error_rate(reference: str, hypothesis: str) -> float:
@@ -51,7 +51,7 @@ def word_error_rate(reference: str, hypothesis: str) -> float:
     hypothesis_words = tuple(unicodedata.normalize("NFC", hypothesis).split())
     if not reference_words:
         return 0.0 if not hypothesis_words else 1.0
-    return _edit_distance(reference_words, hypothesis_words) / len(reference_words)
+    return edit_distance(reference_words, hypothesis_words) / len(reference_words)
 
 
 def regression_exceeded(

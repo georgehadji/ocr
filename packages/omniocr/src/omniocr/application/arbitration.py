@@ -29,7 +29,8 @@ from __future__ import annotations
 import unicodedata
 from collections.abc import Sequence
 
-from omniocr.application.metrics import character_error_rate
+from omniocr.application.metrics import character_error_rate, edit_distance
+from omniocr.application.structure.hyphenation import HYPHENS
 from omniocr.domain.models import OCRLine, Suggestion
 
 # shortcut: both cut-offs come from three pages of one book; re-measure them
@@ -67,13 +68,45 @@ def disagreement(chosen: OCRLine, candidates: Sequence[OCRLine]) -> float:
     return max(min(1.0, character_error_rate(text, other)) for other in others)
 
 
-def locate_reading(line_text: str, page_text: str) -> str:
+def ends_in_hyphen(text: str) -> bool:
+    """True when a word is cut at the end of the line. A dash is not a cut, even typed ``--``."""
+    text = _normalized(text)
+    return text[-1:] in HYPHENS and text[-2:-1].isalpha()
+
+
+def _cut(word: str, head: str, tail: str) -> int | None:
+    """Where the print cuts ``word`` into ``head`` and ``tail``, or None when it does not.
+
+    ``head`` ends one line and ``tail`` starts the next. They are halves of
+    ``word`` only when, joined, they resemble it more than either does alone; a
+    speck or a comma read as a hyphen fails that. Both lines ask with the same
+    arguments, so the halves they are offered always add up to the word.
+    """
+    if not head or not tail or word[-1:] in HYPHENS:
+        return None
+    alone = min(edit_distance(word, head), edit_distance(word, tail))
+    if edit_distance(word, head + tail) >= alone:
+        return None
+    # On a tie the later cut wins: the end of a line is misread more often.
+    return min(
+        range(1, len(word)),
+        key=lambda at: (edit_distance(word[:at], head) + edit_distance(word[at:], tail), -at),
+    )
+
+
+def locate_reading(line_text: str, page_text: str, *, before: str = "", after: str = "") -> str:
     """The stretch of ``page_text`` closest to ``line_text``, in whole words.
 
     Approximate substring search: edit distance where skipping page text before
     and after the match is free. Empty when the line is too short to place.
+
+    The model joins words the print cuts across two lines. Taken whole, such a
+    word would stand on both, so it is cut again where the print cuts it.
+    ``before`` and ``after`` are the neighbouring lines, which hold its other half.
     """
     line, page = _normalized(line_text), _normalized(page_text)
+    hyphen = line[-1] if ends_in_hyphen(line) else ""
+    line = line.removesuffix(hyphen)
     if len(line) < MIN_LOCATABLE_LENGTH or not page:
         return ""
     # Each cell is (distance, where in the page this match started).
@@ -90,13 +123,27 @@ def locate_reading(line_text: str, page_text: str) -> str:
                 )
             )
         previous = current
-    end = min(range(len(previous)), key=lambda index: previous[index][0])
+    # On a tie a cut line takes the longer match: its last half-word is often
+    # misread, and the shorter match would leave it out.
+    end = min(
+        range(len(previous)),
+        key=lambda index: (previous[index][0], -index if hyphen else index),
+    )
     start = previous[end][1]
-    while start > 0 and page[start - 1] != " ":
-        start -= 1
-    while end < len(page) and page[end] != " ":
-        end += 1
-    return page[start:end].strip()
+    start += page[start : start + 1] == " "
+
+    def word_at(index: int) -> tuple[int, str]:
+        first = page.rfind(" ", 0, index) + 1
+        return first, page[first:].split(" ", 1)[0]
+
+    first, word = word_at(start)
+    head = _normalized(before).split(" ")[-1][:-1] if ends_in_hyphen(before) else ""
+    start = first + (_cut(word, head, line.split(" ")[0]) or 0)
+    first, word = word_at(end)
+    cut = _cut(word, line.split(" ")[-1], _normalized(after).split(" ")[0]) if hyphen else None
+    if cut is None:
+        return page[start : first + len(word)].strip()
+    return page[start : first + cut].rstrip("".join(HYPHENS)) + hyphen
 
 
 def judge_reading(
@@ -146,6 +193,7 @@ __all__ = [
     "VLM_READING",
     "VLM_UNAVAILABLE",
     "disagreement",
+    "ends_in_hyphen",
     "flag",
     "judge_reading",
     "locate_reading",

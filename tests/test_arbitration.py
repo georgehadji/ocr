@@ -12,6 +12,7 @@ from omniocr.application.arbitration import (
     VLM_READING,
     VLM_UNAVAILABLE,
     disagreement,
+    ends_in_hyphen,
     judge_reading,
     locate_reading,
 )
@@ -95,6 +96,51 @@ def test_a_line_is_found_in_the_page_whole_words_only(before: str, after: str) -
     page = f"{before} {KRAKEN}\n{after}"
     assert locate_reading(FAR, page) == KRAKEN
     assert locate_reading(KRAKEN[1:-1], page) == KRAKEN
+
+
+CUT_PAGE = "τὸν ὁποῖον ἐλάτρευαν καὶ λατρεύουν ἀκόμη καὶ ὡρκίζοντο στὸ ὄνομά της"
+
+
+def test_a_word_printed_across_two_lines_is_cut_where_the_print_cuts_it() -> None:
+    first = "τὸν ὁποῖον ἐλάτοευαν καὶ λατρέύουν ἀκό-"
+    second = "μη καὶ ὥρκίζοντο στὸ ὄνομά τῆς"
+    assert locate_reading(first, CUT_PAGE, after=second) == (
+        "τὸν ὁποῖον ἐλάτρευαν καὶ λατρεύουν ἀκό-"
+    )
+    assert locate_reading(second, CUT_PAGE, before=first) == "μη καὶ ὡρκίζοντο στὸ ὄνομά της"
+    # The model read no cut word at all.
+    page = CUT_PAGE.replace("ἀκόμη", "ἀκό")
+    assert locate_reading(first, page, after=second).endswith(" ἀκό")
+
+
+@pytest.mark.parametrize("half", ["ἀκό-", "ἀκ-", "ἀ-"])
+def test_a_break_the_model_kept_restores_the_letters_before_it(half: str) -> None:
+    page = CUT_PAGE.replace("ἀκόμη", "ἀκό-\nμη")
+    first, second = f"ἐλάτρευαν καὶ λατρεύουν {half}", "μη καὶ ὥρκίζοντο στὸ ὄνομά"
+    assert locate_reading(first, page, after=second) == "ἐλάτρευαν καὶ λατρεύουν ἀκό-"
+    assert locate_reading(second, page, before=first) == "μη καὶ ὡρκίζοντο στὸ ὄνομά"
+
+
+def test_the_halves_of_a_misread_cut_word_add_up_to_the_word() -> None:
+    page = "τὰ τμήματα κιόνων καὶ κιονόκρανα καὶ ἄλλα ἀρχιτεκτονικὰ μέλη"
+    first, second = "τὰ τμήματα κιόνων καὶ κκ-", "νόκρανα καὶ ἄλλα ἀρχιτεκτονικὰ"
+    assert locate_reading(first, page, after=second) == "τὰ τμήματα κιόνων καὶ κιο-"
+    assert locate_reading(second, page, before=first) == second
+
+
+def test_a_mark_misread_as_a_hyphen_cuts_no_word() -> None:
+    page = "ὁ ναὸς τῆς Παναγίας, καὶ πάνω ἀπὸ τὴν πόλη"
+    first, second = "ὁ ναὸς τῆς Παναγίας-", "αὶ πάνω ἀπὸ τὴν πόλη"
+    assert locate_reading(first, page, after=second) == "ὁ ναὸς τῆς Παναγίας,"
+    assert locate_reading(second, page, before=first) == "καὶ πάνω ἀπὸ τὴν πόλη"
+
+
+@pytest.mark.parametrize("dash", ["-", "--", "---", " -", " --"])
+def test_a_dash_is_not_a_cut_word(dash: str) -> None:
+    line, after = f"σὰν ἴχνος μνήμης μόνο{dash}", "τὸ παρεκκλήσιον"
+    page = "σὰν ἴχνος μνήμης μόνο — τὸ παρεκκλήσιον τῆς Ἁγίας"
+    assert ends_in_hyphen(line) == (dash == "-")
+    assert "-" not in locate_reading(line, page, after=after)
 
 
 def test_a_line_too_short_to_place_or_a_blank_reading_finds_nothing() -> None:
@@ -211,6 +257,17 @@ def test_a_page_with_a_contested_line_is_read_once_and_no_text_changes() -> None
     ]
     assert [line.text for line in page.lines] == [line.text for line in _run(*lines).lines]
     assert page.unverified_text == ""
+
+
+def test_a_word_cut_across_two_contested_lines_is_not_repeated() -> None:
+    whole = f"{PROSE} μονόκρανα {PROSE}"
+    first, second = f"{PROSE} μονό-", f"κρανα {PROSE}"
+    lines = (first.replace("ἔφυγαν", "ξφνγον"), second.replace("ἔφυγαν", "ξφνγον"))
+    page = _run(
+        lines, (first.replace("βουνό", "ζδυψδ"), second.replace("βουνό", "ζδυψδ")), _Reader(whole)
+    )
+    offered = [s.suggestion_text for s in page.suggestions if s.reason == VLM_READING]
+    assert offered == [first, second]
 
 
 def test_a_page_the_engines_agree_on_is_never_sent() -> None:

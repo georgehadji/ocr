@@ -523,7 +523,7 @@ class PipelineOrchestrator:
         failed_engines: list[str] = []
         page_lines: list[OCRLine] = []
         suggestions: list[Suggestion] = []
-        contested: list[tuple[OCRLine, Sequence[OCRLine]]] = []
+        contested: list[tuple[int, Sequence[OCRLine]]] = []
         # Keyed by (engine identity, variant name): one engine reading two
         # variants is two independent results, and collapsing them would throw
         # away exactly the disagreement the ensemble exists to exploit.
@@ -621,7 +621,7 @@ class PipelineOrchestrator:
                 self._page_readers
                 and disagreement(chosen_line, selectable) >= DISAGREEMENT_THRESHOLD
             ):
-                contested.append((chosen_line, selectable))
+                contested.append((segment_index, selectable))
 
         unverified_text = ""
         nothing_read = not any(line.text.strip() for line in page_lines)
@@ -631,7 +631,7 @@ class PipelineOrchestrator:
             # the despeckled image the engines get.
             reading = self._read_page(raw_page, context)
             if contested:
-                suggestions.extend(self._second_opinions(reading, contested))
+                suggestions.extend(self._second_opinions(reading, page_lines, contested))
             else:
                 unverified_text = reading or ""
 
@@ -691,14 +691,23 @@ class PipelineOrchestrator:
 
     @staticmethod
     def _second_opinions(
-        reading: str | None, contested: Sequence[tuple[OCRLine, Sequence[OCRLine]]]
+        reading: str | None,
+        lines: Sequence[OCRLine],
+        contested: Sequence[tuple[int, Sequence[OCRLine]]],
     ) -> list[Suggestion]:
         """A suggestion or a flag for each contested line the reading does not confirm."""
         if reading is None:
-            return [flag(line, VLM_UNAVAILABLE) for line, _ in contested]
+            return [flag(lines[index], VLM_UNAVAILABLE) for index, _ in contested]
+        texts = ["", *(line.text for line in lines), ""]
         judged = (
-            judge_reading(locate_reading(line.text, reading), line, candidates)
-            for line, candidates in contested
+            judge_reading(
+                locate_reading(
+                    lines[index].text, reading, before=texts[index], after=texts[index + 2]
+                ),
+                lines[index],
+                candidates,
+            )
+            for index, candidates in contested
         )
         return [suggestion for suggestion in judged if suggestion is not None]
 

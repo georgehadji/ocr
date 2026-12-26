@@ -26,6 +26,8 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ### Fixed
 
+- A vision model's suggestion no longer completes a word the print cuts across two lines (`ἀκό-`
+  became `ἀκόμη` while `μη` stayed on the next line). The word is cut where the line cuts it.
 - Accepting a suggestion in the review UI now sticks. The line's text box remembered the old text
   and wrote it back on the next redraw, for "Accept", edit mode and "Accept all reversible" alike.
 
