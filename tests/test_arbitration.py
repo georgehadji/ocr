@@ -12,6 +12,7 @@ from omniocr.application.arbitration import (
     VLM_READING,
     VLM_UNAVAILABLE,
     disagreement,
+    ends_in_hyphen,
     judge_reading,
     locate_reading,
 )
@@ -95,6 +96,19 @@ def test_a_line_is_found_in_the_page_whole_words_only(before: str, after: str) -
     page = f"{before} {KRAKEN}\n{after}"
     assert locate_reading(FAR, page) == KRAKEN
     assert locate_reading(KRAKEN[1:-1], page) == KRAKEN
+
+
+def test_a_word_printed_across_two_lines_is_cut_where_the_print_cuts_it() -> None:
+    page = "τὸν ὁποῖον ἐλάτρευαν καὶ λατρεύουν ἀκόμη καὶ ὡρκίζοντο στὸ ὄνομά της"
+    first = "τὸν ὁποῖον ἐλάτοευαν καὶ λατρέύουν ἀκό-"
+    second = "μη καὶ ὥρκίζοντο στὸ ὄνομά τῆς"
+    assert locate_reading(first, page) == "τὸν ὁποῖον ἐλάτρευαν καὶ λατρεύουν ἀκό-"
+    assert locate_reading(second, page, starts_mid_word=True) == "μη καὶ ὡρκίζοντο στὸ ὄνομά της"
+    # The model kept the printed break, or read no cut word at all.
+    assert locate_reading(first, page.replace("ἀκόμη", "ἀκό- μη")).endswith(" ἀκό-")
+    assert locate_reading(first, page.replace("ἀκόμη", "ἀκό")).endswith(" ἀκό")
+    # A dash is not a cut word.
+    assert not ends_in_hyphen("ἐλάτρευαν καὶ λατρεύουν -")
 
 
 def test_a_line_too_short_to_place_or_a_blank_reading_finds_nothing() -> None:
@@ -211,6 +225,17 @@ def test_a_page_with_a_contested_line_is_read_once_and_no_text_changes() -> None
     ]
     assert [line.text for line in page.lines] == [line.text for line in _run(*lines).lines]
     assert page.unverified_text == ""
+
+
+def test_a_word_cut_across_two_contested_lines_is_not_repeated() -> None:
+    whole = f"{PROSE} μονόκρανα {PROSE}"
+    first, second = f"{PROSE} μονό-", f"κρανα {PROSE}"
+    lines = (first.replace("ἔφυγαν", "ξφνγον"), second.replace("ἔφυγαν", "ξφνγον"))
+    page = _run(
+        lines, (first.replace("βουνό", "ζδυψδ"), second.replace("βουνό", "ζδυψδ")), _Reader(whole)
+    )
+    offered = [s.suggestion_text for s in page.suggestions if s.reason == VLM_READING]
+    assert offered == [first, second]
 
 
 def test_a_page_the_engines_agree_on_is_never_sent() -> None:

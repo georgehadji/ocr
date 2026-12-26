@@ -11,6 +11,7 @@ from omniocr.application.arbitration import (
     DISAGREEMENT_THRESHOLD,
     VLM_UNAVAILABLE,
     disagreement,
+    ends_in_hyphen,
     flag,
     judge_reading,
     locate_reading,
@@ -523,7 +524,7 @@ class PipelineOrchestrator:
         failed_engines: list[str] = []
         page_lines: list[OCRLine] = []
         suggestions: list[Suggestion] = []
-        contested: list[tuple[OCRLine, Sequence[OCRLine]]] = []
+        contested: list[tuple[OCRLine, Sequence[OCRLine], bool]] = []
         # Keyed by (engine identity, variant name): one engine reading two
         # variants is two independent results, and collapsing them would throw
         # away exactly the disagreement the ensemble exists to exploit.
@@ -621,7 +622,8 @@ class PipelineOrchestrator:
                 self._page_readers
                 and disagreement(chosen_line, selectable) >= DISAGREEMENT_THRESHOLD
             ):
-                contested.append((chosen_line, selectable))
+                starts_mid_word = len(page_lines) > 1 and ends_in_hyphen(page_lines[-2].text)
+                contested.append((chosen_line, selectable, starts_mid_word))
 
         unverified_text = ""
         nothing_read = not any(line.text.strip() for line in page_lines)
@@ -691,14 +693,18 @@ class PipelineOrchestrator:
 
     @staticmethod
     def _second_opinions(
-        reading: str | None, contested: Sequence[tuple[OCRLine, Sequence[OCRLine]]]
+        reading: str | None, contested: Sequence[tuple[OCRLine, Sequence[OCRLine], bool]]
     ) -> list[Suggestion]:
         """A suggestion or a flag for each contested line the reading does not confirm."""
         if reading is None:
-            return [flag(line, VLM_UNAVAILABLE) for line, _ in contested]
+            return [flag(line, VLM_UNAVAILABLE) for line, _, _ in contested]
         judged = (
-            judge_reading(locate_reading(line.text, reading), line, candidates)
-            for line, candidates in contested
+            judge_reading(
+                locate_reading(line.text, reading, starts_mid_word=starts_mid_word),
+                line,
+                candidates,
+            )
+            for line, candidates, starts_mid_word in contested
         )
         return [suggestion for suggestion in judged if suggestion is not None]
 

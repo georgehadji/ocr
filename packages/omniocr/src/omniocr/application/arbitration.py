@@ -30,6 +30,7 @@ import unicodedata
 from collections.abc import Sequence
 
 from omniocr.application.metrics import character_error_rate
+from omniocr.application.structure.hyphenation import HYPHENS
 from omniocr.domain.models import OCRLine, Suggestion
 
 # shortcut: both cut-offs come from three pages of one book; re-measure them
@@ -67,13 +68,26 @@ def disagreement(chosen: OCRLine, candidates: Sequence[OCRLine]) -> float:
     return max(min(1.0, character_error_rate(text, other)) for other in others)
 
 
-def locate_reading(line_text: str, page_text: str) -> str:
+def ends_in_hyphen(text: str) -> bool:
+    """True when a word is cut at the end of the line; a dash standing alone is not a cut."""
+    text = text.rstrip()
+    return len(text) > 1 and text[-1] in HYPHENS and not text[-2].isspace()
+
+
+def locate_reading(line_text: str, page_text: str, *, starts_mid_word: bool = False) -> str:
     """The stretch of ``page_text`` closest to ``line_text``, in whole words.
 
     Approximate substring search: edit distance where skipping page text before
     and after the match is free. Empty when the line is too short to place.
+
+    The model joins words the print cuts across two lines. Such a word is cut
+    again where the line cuts it: at the end when the line ends in a hyphen,
+    which is kept, and at the start when ``starts_mid_word`` (the line before
+    ended in one). Taken whole, half of it would stand on both lines.
     """
     line, page = _normalized(line_text), _normalized(page_text)
+    hyphen = line[-1] if ends_in_hyphen(line) else ""
+    line = line.removesuffix(hyphen)
     if len(line) < MIN_LOCATABLE_LENGTH or not page:
         return ""
     # Each cell is (distance, where in the page this match started).
@@ -90,10 +104,17 @@ def locate_reading(line_text: str, page_text: str) -> str:
                 )
             )
         previous = current
-    end = min(range(len(previous)), key=lambda index: previous[index][0])
+    # On a tie a cut line takes the longer match: its last half-word is often
+    # misread, and the shorter match would leave it out.
+    end = min(
+        range(len(previous)),
+        key=lambda index: (previous[index][0], -index if hyphen else index),
+    )
     start = previous[end][1]
-    while start > 0 and page[start - 1] != " ":
+    while not starts_mid_word and start > 0 and page[start - 1] != " ":
         start -= 1
+    if hyphen and end < len(page) and page[end] != " ":
+        return page[start:end].strip() + hyphen
     while end < len(page) and page[end] != " ":
         end += 1
     return page[start:end].strip()
@@ -146,6 +167,7 @@ __all__ = [
     "VLM_READING",
     "VLM_UNAVAILABLE",
     "disagreement",
+    "ends_in_hyphen",
     "flag",
     "judge_reading",
     "locate_reading",
