@@ -16,7 +16,7 @@ This document is the design of record. It supersedes the aspirational descriptio
 |------|----------|-------------|
 | **Hardware** | CPU-capable, GPU-opportunistic | Recognition backbone is Tesseract + Kraken, both of which run on CPU, so a GPU is never *required*. When one is present it is used automatically: `infrastructure/device.py` probes CUDA, then MPS, then falls back to CPU, and Kraken recognition and `ketos` fine-tuning both route through it. Without an accelerator, throughput comes from page-level parallelism (`PipelineOrchestrator(max_workers=…)`, `--workers`) instead. A GPU-class VLM remains **not** a core engine — that is a faithfulness decision (§1), not a hardware one. |
 | **Material** | Printed books & editions | Optimize print OCR + critical-edition layout. No handwriting/HTR burden in v1. "Byzantine" = printed ligatures/typefaces, not manuscript minuscule. |
-| **Output** | Faithful (diplomatic) transcription | Post-correction is **suggest-only, never auto-rewrite**. Preserve polytonic, Pontian, and Byzantine forms exactly. VLM is opt-in, always grounding-checked. |
+| **Output** | Faithful (diplomatic) transcription | Post-correction is **suggest-only, never auto-rewrite**. Preserve polytonic, Pontian, and Byzantine forms exactly. VLM is opt-in, suggest-only, and never exported. |
 | **Primary edition** | Desktop (offline, single scholar) | Cloud/Server are later composition-root variants over the same core. |
 
 ### Guiding principle: faithfulness over fluency
@@ -30,8 +30,8 @@ a genuine Pontian word or a non-standard Byzantine spelling into standard Greek
   bounding boxes + per-token confidence, so every character is auditable and
   round-trippable to the page image.
 - **VLM output is never the unaudited sole source.** It is an opt-in second opinion,
-  gated behind an explicit toggle, and reconciled against box-grounded output. Divergence
-  raises a review flag, it does not overwrite.
+  gated behind an explicit toggle. A line of it is offered only as a suggestion, and only when
+  close to what a box-grounded engine read; otherwise the line is flagged.
 - **Post-correction suggests; the human decides.** Lexicons highlight; they do not rewrite.
 
 ---
@@ -68,13 +68,14 @@ the accuracy driver; Tesseract is the fast baseline and searchable-PDF box sourc
 │  (Celery/RQ),    copy for later    head), reading order          ▼                       │
 │  resumable       VLM use)                 │             RECOGNITION BANK                   │
 │                                           └────────────►  ├─ Tesseract  (ell/grc, boxes)  │
-│                                                           ├─ Kraken     (.mlmodel, driver)│
-│                                                           └─ VLM  (cloud API, opt-in,     │
-│                                                                    grounding-checked)     │
+│                                                           └─ Kraken     (.mlmodel, driver)│
 │                                                                   │                       │
 │                                                                   ▼                       │
-│                                       RECONCILE / VOTE  (confidence-weighted; VLM vs box  │
-│                                                          divergence = review flag)        │
+│                                       RECONCILE / VOTE  (confidence-weighted)             │
+│                                                                   │                       │
+│                                                                   ▼                       │
+│                                       SECOND LOOK (VLM, opt-in, doubtful lines only;      │
+│                                                    suggests or flags, never votes)        │
 │                                                                   │                       │
 │                                                                   ▼                       │
 │                                       POST-CORRECT (faithful, suggest-only)               │
@@ -121,8 +122,9 @@ the accuracy driver; Tesseract is the fast baseline and searchable-PDF box sourc
 4. **Script detect & route** — lightweight classifier/heuristics tag each region; router
    picks the engine. Scholars can override per document.
 5. **Recognition bank** (`IOCREngine` plugins) — uniform `OCRBlock`/`OCRLine` contract.
-6. **Reconcile** — confidence-weighted voting; **grounding guard** rejects VLM text with no
-   visual anchor.
+6. **Reconcile** — confidence-weighted voting. With a VLM configured, a page holding a line
+   the engines read very differently (or a page they read nothing on) is then sent to it once;
+   its reading of that line becomes a suggestion, or a flag when it is far from every engine's.
 7. **Post-correct** — see §5. Faithful = suggest-only.
 8. **Human review** — corrections stored as ground truth (ALTO/PAGE) — also v2 training fuel.
 9. **Export** — see §6.
@@ -136,7 +138,7 @@ the accuracy driver; Tesseract is the fast baseline and searchable-PDF box sourc
 | **TesseractEngine** | Fast baseline, word boxes + confidence, searchable-PDF layer | `Github/tesseract-main.zip`, `pytesseract` | ✅ |
 | **KrakenEngine** | Accuracy driver for polytonic / ancient / Byzantine print; loads script-specific `.mlmodel` (Ciaconna for ancient) | `kraken` (PyPI) | ✅ |
 | **PaddleEngine / EasyOCR** | Layout/detection + optional voting member | `Github/PaddleOCR-main.zip`, `Github/EasyOCR-master.zip` | layout only |
-| **VLMEngine** | Opt-in second opinion + messy-layout pages; **cloud API** (Claude/Gemini) since local VLM needs GPU | `Github/Unlimited-OCR-main.zip` (reference for a future GPU edition) | opt-in |
+| **VLMEngine** | Opt-in second opinion on pages with doubtful lines; **cloud API** (Claude/Gemini), or Unlimited-OCR-2 on your own GPU server | `Github/Unlimited-OCR-main.zip` (reference for a future GPU edition) | opt-in |
 | **CalamariEngine** | Opt-in **line voter** (`--calamari-model`): reads the pipeline's own line crops, several checkpoints vote inside Calamari; strong per-char confidence for faithful review-flagging | `Github/calamari-master.zip`, `calamari-ocr` (PyPI — **TensorFlow**, **GPLv3**) | opt-in, subprocess-isolated |
 
 All engines implement `IOCREngine.extract(img, context) -> List[OCRBlock]`. Editions differ
@@ -216,7 +218,8 @@ Dependencies point inward: `interfaces (UI/API) → infrastructure → applicati
 2. **Layout + faithful exports** — critical-edition region classification, searchable-PDF
    over original, ALTO/PAGE-XML, correction UI, polytonic keyboard.
 3. **Ligature/abbreviation layer + Pontian/Byzantine lexicons** — the variety coverage.
-4. **VLMEngine (cloud API) + grounding guard** — opt-in, for messy layouts only.
+4. **VLMEngine (cloud API) / Unlimited-OCR** — opt-in, for lines the engines disagree on and
+   pages they read nothing on (`application/arbitration.py`).
 5. **(v2) Training loop** — Kraken/Calamari fine-tune on specific Byzantine printed
    typefaces via MLflow, to push accuracy where pretrained models fall short.
 

@@ -66,15 +66,16 @@ differ only in their **composition root** (which engines/queue/UI get wired).
 
 Pipeline: **ingest** (PyMuPDF page-streaming for large PDFs) → **preprocess** (OpenCV) →
 **layout + line segmentation** (Kraken) → **route by `--script`** → **recognition
-bank** (Tesseract + Kraken; VLM opt-in via cloud API) → **reconcile/vote** →
+bank** (Tesseract + Kraken) → **reconcile/vote** → *(opt-in)* **VLM reads pages with doubtful lines** →
 **faithful post-correction** → **human review** → **export**.
 
 The five archives in `Github/` are engine sources: `tesseract` (fast baseline), `calamari`
 (opt-in voting booster via `--calamari-model` — **GPLv3/TensorFlow, subprocess-isolate it**;
 it reads lines, so it is handed the pipeline's own line segmenter), `PaddleOCR`/`EasyOCR`
 (layout/detection), `Unlimited-OCR` (VLM — not a CPU engine; served separately and wired as an
-opt-in voter via `--unlimited-ocr-url`, see `infrastructure/unlimited_ocr.py`). Both VLM
-voters are wrapped in `GroundedEngine`, which drops blocks over regions Tesseract read as empty.
+opt-in page reader via `--unlimited-ocr-url`, see `infrastructure/unlimited_ocr.py`). Neither VLM
+votes: a page is sent only when the engines disagree on a line or read nothing, and the answer is a
+suggestion in the review UI, never exported (`application/arbitration.py`).
 Kraken — the default recognizer — comes from PyPI, not a repo here.
 
 ## Rules specific to this codebase

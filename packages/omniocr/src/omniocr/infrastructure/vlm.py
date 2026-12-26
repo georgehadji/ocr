@@ -1,7 +1,7 @@
-"""Optional VLM engine adapter behind an opt-in toggle with grounding guard.
+"""Optional VLM engine adapter behind an opt-in toggle.
 
-Per ARCHITECTURE.md §4 and BUILD_PLAN §4.8: the VLM is always opt-in,
-always grounding-checked, and never the unaudited sole source.
+Per ARCHITECTURE.md §4 and BUILD_PLAN §4.8: the VLM is always opt-in and never
+the unaudited sole source.
 
 The adapter defaults to `OpenRouter <https://openrouter.ai>`_ as the
 API provider. Set ``api_key`` to your OpenRouter API key and optionally
@@ -51,8 +51,9 @@ class VLMEngine(IOCREngine):
     Requires an explicit ``api_key`` at construction time.
     The caller must check ``Settings.enable_vlm`` before wiring this adapter.
 
-    Grounding is not done here: composition wraps this engine in
-    ``GroundedEngine``, which drops blocks no box-grounded engine corroborates.
+    Its text is not checked here. Composition wires it as a page reader, and
+    ``application/arbitration.py`` compares each line with what the box-grounded
+    engines read before a reviewer is offered it.
 
     For OpenRouter thinking/reasoning models (e.g., DeepSeek R1), append
     ``:thinking`` to the model name:
@@ -118,9 +119,7 @@ class VLMEngine(IOCREngine):
         Returns ``(image_bytes, scale)``. **The scale must be applied back to
         the model's returned coordinates**: the VLM reports boxes in the pixel
         space of the image it was handed, so a shrunken image yields shrunken
-        boxes. Left uncorrected they would never overlap the full-resolution
-        engine boxes, the grounding guard would discard every block, and the
-        VLM would go silently dead while still being billed.
+        boxes that would not land on the full-resolution page.
 
         Ingest renders at 300 DPI because Tesseract and Kraken need it for
         box-grounded recognition. The VLM inherited that resolution by accident
@@ -130,11 +129,11 @@ class VLMEngine(IOCREngine):
         dimensions roughly quarters the cost.
 
         Downscaling is safe here in a way it would not be in a system that
-        trusted the VLM: its output is only used when the grounding guard
-        matches it against box-grounded engine output, so an illegible image
-        yields ungrounded blocks that get discarded. The failure mode is wasted
-        spend, not corrupted text — which also means the grounded/ungrounded
-        ratio is the signal to tune this against.
+        trusted the VLM: a line of its text is offered only when it is close to
+        what a box-grounded engine read, so an illegible image yields readings
+        that are rejected. The failure mode is wasted spend, not corrupted text
+        — which also makes the share of ``vlm_divergent`` flags the signal to
+        tune this against.
 
         Returns the original bytes unchanged if the image is already small
         enough, or if Pillow is unavailable (the VLM extra does not depend on
@@ -242,8 +241,7 @@ class VLMEngine(IOCREngine):
 
         ``scale`` is the factor ``_downscale`` applied to the image before it
         was sent. Coordinates come back in the sent image's pixel space, so
-        they are divided by it to land back in full-page space where the
-        grounding guard can compare them against engine boxes.
+        they are divided by it to land back in full-page space.
         """
         run = self._engine_run()
         blocks: list[OCRBlock] = []
@@ -292,9 +290,7 @@ class VLMEngine(IOCREngine):
 
         if not blocks and text.strip():
             # Text with no `x1,y1,x2,y2|text` line is a chat-style reply, not a
-            # transcription. Giving its words a full-page box (as this once
-            # did) made them overlap every engine box, so grounding passed
-            # text the model never located. extract() turns this into an Err.
+            # transcription. extract() turns this into an Err.
             raise ValueError("VLM output has no 'x1,y1,x2,y2|text' lines")
 
         return blocks

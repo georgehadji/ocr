@@ -575,6 +575,15 @@ flags gaining a correct top-3 candidate, published.
 
 ### A9 — VLM arbitration, and structure-only layout
 
+> **Status, 2026-12-26: (a) is built, (b) is not.** Built differently where measurement
+> disagreed with the text below (`docs/ENGINE_ACCURACY.md`, same date): the trigger is a 15%
+> character distance, not `SPLIT`, which nearly every line is; the model reads the **whole
+> page**, not a line crop, because on crops it was far worse than the engines; so there is one
+> call per page and no 15-line cap. Prompt injection is therefore contained by the similarity
+> gate alone: text on the page can at most produce a suggestion close to what an engine read.
+> The one ungated output is `DocumentPage.unverified_text`, labelled as such and never exported.
+> `GroundingGuard` is gone, replaced by the textual gate.
+
 **Why.** The VLM currently runs on **every line** of polytonic/ancient/Byzantine as a
 blanket ensemble member — maximum cost, maximum hallucination surface, for un-boxed
 output. Once A5 exists it should be spent where grounded engines actually disagree.

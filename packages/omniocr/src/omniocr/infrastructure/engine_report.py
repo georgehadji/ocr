@@ -1,6 +1,6 @@
 """A run's engines as plain data, for ``omniocr run --json``.
 
-Engines arrive wrapped (retry, grounding, circuit breaker), each wrapper
+Engines arrive wrapped (retry, circuit breaker), each wrapper
 holding the next in ``.engine``. The report looks through them, so a breaker
 buried under a retrying wrapper is still seen.
 """

@@ -4,12 +4,9 @@ A dedicated document-OCR model rather than a general chat VLM. Measured on the
 three scan-tier fixtures it read polytonic Greek at mean CER ~0.068 against
 the corrected references, with no hallucinated text — but it also confuses
 diacritics in ways that change meaning (``ἡ`` read as ``ἢ``). It is therefore
-wired exactly like ``VLMEngine``: one more voter, never the unaudited source
-(CLAUDE.md rule 1). Its blocks carry zero confidence, so it loses every
-confidence-weighted choice and mostly reaches the output through the aligned
-merge suggestion. Like ``VLMEngine`` it can still be *selected* by
-``ScriptAwareReconciler``'s homoglyph rule, on a line where it alone stayed in
-Greek script.
+wired like ``VLMEngine``: a page reader that never votes, asked only about pages
+where the engines disagree, whose text reaches a reviewer as suggestions and
+never the output (CLAUDE.md rule 1, ``application/arbitration.py``).
 
 The model is served behind an OpenAI-compatible endpoint (SGLang, or any
 server that speaks ``/chat/completions``); ``api_url`` points at it. Nothing
@@ -22,10 +19,9 @@ Output format, one page::
     <BLOCK>footer[450, 908, 523, 917]<FORK>— 21 —
 
 Boxes are per *block* in 0–1000 coordinates of the image; content keeps the
-printed line breaks and hyphenation. The pipeline assigns each block to the
-single layout line it overlaps most, so a whole paragraph emitted as one block
-would land on one line. Each block is therefore split into one block per text
-line, stacked in equal-height strips of the block box.
+printed line breaks and hyphenation, or joins a paragraph into one run. Each
+block is split into one block per text line, stacked in equal-height strips of
+the block box.
 """
 
 from __future__ import annotations

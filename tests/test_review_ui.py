@@ -15,6 +15,7 @@ pytest.importorskip("streamlit")
 
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
+from omniocr.application.arbitration import VLM_READING  # noqa: E402
 from omniocr.domain.models import (  # noqa: E402
     BBox,
     Confidence,
@@ -23,6 +24,7 @@ from omniocr.domain.models import (  # noqa: E402
     OCRLine,
     RegionType,
     Script,
+    Suggestion,
 )
 from omniocr.infrastructure.review import build_review_document  # noqa: E402
 
@@ -36,6 +38,8 @@ def _app(
     text: str = "καὶ <τὸν> λόγον",
     accepted: str | None = None,
     edited: str | None = None,
+    suggestions: tuple[Suggestion, ...] = (),
+    unverified_text: str = "",
 ) -> AppTest:
     """Run the script once. State must be seeded here: AppTest drops it after a run."""
     page = DocumentPage(
@@ -53,6 +57,8 @@ def _app(
                 reading_order=1,
             ),
         ),
+        suggestions=suggestions,
+        unverified_text=unverified_text,
     )
     app = AppTest.from_file(str(_UI), default_timeout=60)
     app.session_state["review_document"] = build_review_document(
@@ -157,6 +163,40 @@ def _click(app: AppTest, label: str) -> AppTest:
 
 def _labels(app: AppTest) -> list[str]:
     return [b.label for b in app.sidebar.button]
+
+
+def test_accept_all_leaves_a_vision_models_reading_for_the_reviewer() -> None:
+    """Accepted in bulk, an unread guess would be saved as ground truth and trained on."""
+    reading = Suggestion(_LINE_ID, "καὶ τὸν λόγον", "καὶ τὴν λόγον", VLM_READING)
+    app = _app(edit_mode=False, text="καὶ τὸν λόγον", suggestions=(reading,))
+    _click(app, "Accept all reversible")
+    assert not app.exception
+    assert app.session_state["ground_truth_lines"] == {}
+
+    app.button(key=f"a_{_LINE_ID}_0").click().run()
+    assert app.session_state["ground_truth_lines"] == {_LINE_ID: "καὶ τὴν λόγον"}
+
+
+@pytest.mark.parametrize("how", ["one", "all", "edit-mode"])
+def test_an_accepted_suggestion_stays_accepted(how: str) -> None:
+    """The text box remembered the old text and wrote it back over the accepted one."""
+    fix = Suggestion(_LINE_ID, "τὸν", "τὴν", "lexicon", start=4, end=7)
+    app = _app(edit_mode=how == "edit-mode", text="καὶ τὸν λόγον", suggestions=(fix,))
+    if how == "all":
+        _click(app, "Accept all reversible")
+    else:
+        prefix = "a" if how == "one" else "ems"
+        app.button(key=f"{prefix}_{_LINE_ID}_0").click().run()
+    app.run()
+    assert not app.exception
+    assert app.session_state["ground_truth_lines"] == {_LINE_ID: "καὶ τὴν λόγον"}
+
+
+def test_an_unverified_page_reading_is_shown_as_plain_text() -> None:
+    app = _app(edit_mode=False, unverified_text="<b>τὸ</b> *τέρμα*")
+    assert not app.exception
+    assert [element.value for element in app.text] == ["<b>τὸ</b> *τέρμα*"]
+    assert not _app(edit_mode=False).text
 
 
 def test_new_session_with_unsaved_edits_asks_before_discarding() -> None:

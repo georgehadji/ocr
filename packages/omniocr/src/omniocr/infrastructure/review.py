@@ -65,6 +65,7 @@ class ReviewPage:
     image_bytes: bytes
     lines: Tuple[ReviewLine, ...] = field(default_factory=tuple)
     failures: Tuple[PageFailure, ...] = field(default_factory=tuple)
+    unverified_text: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +116,7 @@ def build_review_page(
         image_bytes=image_bytes,
         lines=review_lines,
         failures=page.failures,
+        unverified_text=page.unverified_text,
     )
 
 

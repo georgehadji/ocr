@@ -388,6 +388,9 @@ class DocumentPage:
     suggestions: Tuple[Suggestion, ...] = field(default_factory=tuple)
     failures: Tuple[PageFailure, ...] = field(default_factory=tuple)
     paragraphs: Tuple[OCRParagraph, ...] = field(default_factory=tuple)
+    # A vision model's reading of a page the engines got nothing from. Nothing
+    # corroborates it, so it is for the reviewer only and no exporter writes it.
+    unverified_text: str = ""
 
 
 @dataclass(frozen=True, slots=True)

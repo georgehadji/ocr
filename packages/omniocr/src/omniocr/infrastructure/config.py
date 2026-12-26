@@ -87,16 +87,16 @@ class Settings:
     def problems(self) -> tuple[str, ...]:
         """Combinations that are accepted but do not do what they appear to.
 
-        The VLM voters (a cloud API key, an Unlimited-OCR server) run only when
+        The vision models (a cloud API key, an Unlimited-OCR server) run only when
         ``enable_vlm`` is on, so the switch and what it enables must agree.
         Messages name the setting, never its value: a key must not reach a log.
         """
-        has_voter = bool(self.vlm_api_key) or bool(self.unlimited_ocr_url)
+        has_reader = bool(self.vlm_api_key) or bool(self.unlimited_ocr_url)
         found: list[str] = []
-        if self.enable_vlm and not has_voter:
+        if self.enable_vlm and not has_reader:
             found.append(
                 "OMNIOCR_ENABLE_VLM is on but neither OMNIOCR_VLM_API_KEY nor "
-                "OMNIOCR_UNLIMITED_OCR_URL is set: no VLM voter will run"
+                "OMNIOCR_UNLIMITED_OCR_URL is set: no vision model will run"
             )
         if not self.enable_vlm:
             if self.vlm_api_key:
