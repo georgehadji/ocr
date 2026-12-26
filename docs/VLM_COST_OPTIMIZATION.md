@@ -3,7 +3,9 @@
 **Date:** 2026-08-06
 **Scope:** `packages/omniocr/src/omniocr/infrastructure/vlm.py` — the opt-in VLM
 second-opinion engine. Not this repo's Claude Code usage.
-**Status:** Research. No code changed yet.
+**Status:** Research, partly out of date. Lever 1 is done. Since 2026-12-26 the VLM is called only
+for pages with doubtful lines, `extract_guarded` and the grounding guard no longer exist (tune
+against the share of `vlm_divergent` flags instead), and the `"detail": "low"` of §4 was removed.
 
 ---
 

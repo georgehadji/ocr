@@ -7,6 +7,14 @@ from dataclasses import dataclass, replace
 from time import perf_counter
 from typing import Iterator, Protocol, Sequence, cast
 from omniocr.application.alignment import agreement_tier
+from omniocr.application.arbitration import (
+    DISAGREEMENT_THRESHOLD,
+    VLM_UNAVAILABLE,
+    disagreement,
+    flag,
+    judge_reading,
+    locate_reading,
+)
 from omniocr.application.post_correction import SuggestOnlyCorrector
 from omniocr.domain.errors import EngineError, ExportError, IngestError, LayoutError, PipelineError
 from omniocr.domain.models import (
@@ -213,7 +221,12 @@ class PipelineOrchestrator:
         event_bus: IEventBus | None = None,
         max_workers: int | None = None,
         variants: Sequence[tuple[str, IImageProcessor]] = (),
+        page_readers: Sequence[IOCREngine] = (),
     ) -> None:
+        # Vision models, in order of preference: the next is asked only when
+        # one fails. They never vote. A page is sent only when the engines read
+        # some line very differently, or read nothing (ENHANCEMENT_PLAN A9).
+        self._page_readers = tuple(page_readers)
         # Extra preprocessing variants (ENHANCEMENT_PLAN A3). Empty by default,
         # so this changes nothing for a caller that does not ask: N variants
         # cost N times the recognition, which is the dominant cost of a run.
@@ -231,9 +244,9 @@ class PipelineOrchestrator:
         self._log = _get_logger("omniocr.pipeline")
 
     def engines(self) -> tuple[IOCREngine, ...]:
-        """The engines the router can use, or none when it cannot say."""
+        """The engines the router can use (none when it cannot say), then the page readers."""
         listed = getattr(self._router, "engines", None)
-        return tuple(listed()) if listed is not None else ()
+        return (*(listed() if listed is not None else ()), *self._page_readers)
 
     def run(
         self, document: bytes, context: TenantContext | None = None
@@ -510,6 +523,7 @@ class PipelineOrchestrator:
         failed_engines: list[str] = []
         page_lines: list[OCRLine] = []
         suggestions: list[Suggestion] = []
+        contested: list[tuple[OCRLine, Sequence[OCRLine]]] = []
         # Keyed by (engine identity, variant name): one engine reading two
         # variants is two independent results, and collapsing them would throw
         # away exactly the disagreement the ensemble exists to exploit.
@@ -601,6 +615,25 @@ class PipelineOrchestrator:
             assert isinstance(corrections, Ok)
             page_lines.append(chosen_line)
             suggestions.extend(corrections.value)
+            # Primary readings only: a variant is the same engine on a harsher
+            # image, so its distance says little about the line.
+            if (
+                self._page_readers
+                and disagreement(chosen_line, selectable) >= DISAGREEMENT_THRESHOLD
+            ):
+                contested.append((chosen_line, selectable))
+
+        unverified_text = ""
+        nothing_read = not any(line.text.strip() for line in page_lines)
+        if self._page_readers and (contested or nothing_read):
+            cursor.current = PipelineStage.RECONCILE
+            # The page as ingested: the readers were measured on that, not on
+            # the despeckled image the engines get.
+            reading = self._read_page(raw_page, context)
+            if contested:
+                suggestions.extend(self._second_opinions(reading, contested))
+            else:
+                unverified_text = reading or ""
 
         # A page that produced no lines is reported as a failure, not as a
         # successful empty page. Segmenters can return zero lines without
@@ -638,7 +671,36 @@ class PipelineOrchestrator:
             lines=tuple(page_lines),
             suggestions=tuple(suggestions),
             failures=tuple(failures),
+            unverified_text=unverified_text,
         )
+
+    def _read_page(self, page: RawPage, context: TenantContext) -> str | None:
+        """The first page reader's text that arrives, or None when every reader failed."""
+        for reader in self._page_readers:
+            result = reader.extract(page, context)
+            if isinstance(result, Ok):
+                return "\n".join(block.text for block in result.value)
+            assert isinstance(result, Err)
+            self._log.warning(
+                "page_reader_failed",
+                page=page.number,
+                engine=reader.name,
+                error=str(result.error),
+            )
+        return None
+
+    @staticmethod
+    def _second_opinions(
+        reading: str | None, contested: Sequence[tuple[OCRLine, Sequence[OCRLine]]]
+    ) -> list[Suggestion]:
+        """A suggestion or a flag for each contested line the reading does not confirm."""
+        if reading is None:
+            return [flag(line, VLM_UNAVAILABLE) for line, _ in contested]
+        judged = (
+            judge_reading(locate_reading(line.text, reading), line, candidates)
+            for line, candidates in contested
+        )
+        return [suggestion for suggestion in judged if suggestion is not None]
 
     @staticmethod
     def _compose_line(

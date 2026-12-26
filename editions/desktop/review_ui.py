@@ -22,6 +22,7 @@ from typing import Any, NoReturn
 import streamlit as st
 from PIL import Image
 
+from omniocr.application.arbitration import VLM_READING
 from omniocr.application.metrics import character_error_rate
 from omniocr.composition import create_ensemble_pipeline
 from omniocr.domain.models import (
@@ -294,6 +295,16 @@ def _final_text(line: ReviewLine) -> str:
     )
 
 
+def _accept(line: ReviewLine, text: str) -> None:
+    """Make ``text`` the accepted line.
+
+    The line's text box still remembers the old text; left there, the next run
+    would take it for a typed edit and write it back over the accepted text.
+    """
+    _set_line("ground_truth_lines", line.line_id, text)
+    _forget_widgets(line.line_id)
+
+
 def _render_suggestions(line: ReviewLine, display: str, *, edit_mode: bool) -> None:
     """Accept buttons for reversible suggestions; flag-only ones are text."""
     for index, s in enumerate(line.suggestions):
@@ -303,12 +314,12 @@ def _render_suggestions(line: ReviewLine, display: str, *, edit_mode: bool) -> N
             elif st.button(
                 f"💡 {s.reason}: {s.suggestion_text[:30]}", key=f"ems_{line.line_id}_{index}"
             ):
-                _set_line("ground_truth_lines", line.line_id, apply_suggestions(display, [s]))
+                _accept(line, apply_suggestions(display, [s]))
                 st.rerun()
         elif s.reversible:
             st.write(f"**{s.reason}**: {s.suggestion_text}")
             if st.button("Accept", key=f"a_{line.line_id}_{index}"):
-                _set_line("ground_truth_lines", line.line_id, apply_suggestions(display, [s]))
+                _accept(line, apply_suggestions(display, [s]))
                 st.rerun()
         else:
             st.write(f"**{s.reason}**: flag only ({s.source_text[:30]})")
@@ -477,7 +488,7 @@ if uploaded_file is not None and phase is ReviewPhase.OCR_RUNNING:
                     f"Missing dependency: {exc}. Install: pip install -e '.[pdf,kraken,opencv]'"
                 )
 
-            if cfg.enable_vlm and cfg.vlm_api_key:
+            if cfg.enable_vlm and (cfg.vlm_api_key or cfg.unlimited_ocr_url):
                 # Never any part of the key: a screenshot of the sidebar is shared.
                 st.sidebar.info("VLM enabled")
             ctx = TenantContext("desktop", "reviewer", "desktop")
@@ -596,11 +607,15 @@ if st.session_state.review_document is not None:
         accepted = 0
         for page in doc.pages:
             for line in page.lines:
-                applicable = [s for s in line.suggestions if s.reversible]
+                # A vision model's reading is accepted line by line, against the
+                # image: in bulk it would become unread "ground truth".
+                applicable = [
+                    s for s in line.suggestions if s.reversible and s.reason != VLM_READING
+                ]
                 current = _final_text(line)
                 updated = apply_suggestions(current, applicable)
                 if updated != current:
-                    _set_line("ground_truth_lines", line.line_id, updated)
+                    _accept(line, updated)
                     accepted += len(applicable)
         st.sidebar.success(f"Accepted {accepted} suggestions")
         st.rerun()
@@ -900,6 +915,13 @@ if st.session_state.review_document is not None:
             st.subheader(f"Page {page.number}")
             for f in page.failures:
                 st.error(f.describe())
+            if page.unverified_text:
+                with st.expander("⚠️ Unverified vision-model reading"):
+                    st.caption(
+                        "The OCR engines read nothing on this page, so nothing confirms this "
+                        "text. Check it against the image. It is never exported."
+                    )
+                    st.text(page.unverified_text)
 
             for line in page.lines:
                 display = _final_text(line)

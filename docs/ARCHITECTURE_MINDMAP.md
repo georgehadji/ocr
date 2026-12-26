@@ -79,9 +79,8 @@
 - **Internal Structure:**
   - `kraken.py` (205 lines) — `KrakenLayoutAnalyzer` + `KrakenEngine`; lazy imports of `kraken.pageseg`, `kraken.rpred` [VERIFIED: `from kraken.pageseg import segment as kraken_segment` at line 45]
   - `tesseract.py` (93 lines) — `TesseractEngine`; lazy `import pytesseract` [VERIFIED: line 46]
-  - `vlm.py` (200 lines) — `VLMEngine`; OpenRouter-compatible, `urllib.request`, grounding-guarded [VERIFIED: `api_url='https://openrouter.ai/api/v1'`, `temperature=0.0`, `reasoning.effort='minimal'`]
+  - `vlm.py` (200 lines) — `VLMEngine`; OpenRouter-compatible, `urllib.request`, suggest-only via `application/arbitration.py` [VERIFIED: `api_url='https://openrouter.ai/api/v1'`, `temperature=0.0`, `reasoning.effort='minimal'`]
   - `calamari.py` (121 lines) — `CalamariEngine`; subprocess-isolated, never imports `calamari_ocr` [VERIFIED: `subprocess.run(['calamari-predict'...])` at line 75]
-  - `grounding.py` (78 lines) — `GroundingGuard`; IoU-based VLM verification
   - `exporters.py` (317 lines) — 6 exporters: PlainText, Markdown, ALTO-XML, PAGE-XML, SearchablePdf, Docx
   - `resilience.py` (144 lines) — `RetryingEngine`, `CircuitBreakerEngine` (with `threading.Lock`), `CachingEngine` (TTL + LRU + `threading.Lock`)
   - `ingest.py` (53 lines) — `DocumentPageSource` (PyMuPDF page streaming)
@@ -212,7 +211,7 @@ graph LR
 | `RegionType` | `str Enum: 7 values` | `domain/models.py:49` | KrakenLayoutAnalyzer, exporters, review | in-memory |
 | `ModelRef` | `engine, model_name, model_hash: str, params: Tuple[str]` | `domain/models.py:65` | All engines (producers), exporters (consumers) | in-memory |
 | `EngineRun` | `engine, model_ref, model_hash, params, timestamp` | `domain/models.py:73` | All engines (producers), exporters (metadata) | in-memory |
-| `Suggestion` | `line_id, source_text, suggestion_text, reason, reversible, start, end` | `domain/models.py:82` | SuggestOnlyCorrector, GroundingGuard (producers); review UI (consumer) | `st.session_state` (UI) |
+| `Suggestion` | `line_id, source_text, suggestion_text, reason, reversible, start, end` | `domain/models.py:82` | SuggestOnlyCorrector, `arbitration.py` (producers); review UI (consumer) | `st.session_state` (UI) |
 | `OCRBlock` | `id, text, confidence, bbox, provenance` | `domain/models.py:109` | All engines (producers); pipeline, grounding, exporters (consumers) | in-memory / checkpoint JSON |
 | `OCRLine` | `id, text, confidence, bbox, script, region_type, reading_order, blocks, provenance` | `domain/models.py:118` | KrakenLayoutAnalyzer, pipeline, reconciler, corrector (producers); exporters, review (consumers) | in-memory / checkpoint JSON |
 | `DocumentPage` | `number, width, height, lines, suggestions, failures` | `domain/models.py:137` | Pipeline (producer); exporters, review, job stores (consumers) | checkpoint JSON → SQLite / Redis / in-memory |

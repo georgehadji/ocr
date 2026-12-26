@@ -31,8 +31,9 @@ of the pipeline silently alters recognized text.
   is auditable back to a region of the page image.
 - **Post-correction suggests, never rewrites.** Lexicons, diacritic validation, and
   hyphen joins emit `Suggestion` objects with a reason. A human accepts or rejects.
-- **VLM output is opt-in** and always reconciled against box-grounded output. Divergence
-  raises a flag; it never overwrites.
+- **VLM output is opt-in** and never exported. It is asked only about pages where the engines
+  disagree or read nothing; its reading of a line is a suggestion, and one far from what every
+  engine read is withheld and flagged.
 - **Archival exports are verbatim.** ALTO and PAGE-XML always carry the raw recognized
   lines, whatever the rendering exports do.
 
@@ -145,7 +146,7 @@ omniocr run book.pdf --max-pages 5 --json
 | `--max-pages N` | all | Stop after N pages |
 | `--json` | off | One JSON document on stdout |
 | `--org` / `--user` | `cli` | Tenant organization and user ids recorded for provenance |
-| `--unlimited-ocr-url URL` | off | Add Unlimited-OCR-2 at this OpenAI-compatible endpoint as an extra voter (`kraken`/`ensemble`, `polytonic`/`ancient`/`byzantine` only) |
+| `--unlimited-ocr-url URL` | off | Ask Unlimited-OCR-2 at this OpenAI-compatible endpoint about pages where the engines disagree; its readings are suggestions, never exported (`kraken`/`ensemble`, `polytonic`/`ancient`/`byzantine` only) |
 
 ### Optional: Calamari as an extra voter
 
@@ -159,15 +160,17 @@ mechanism, not an accuracy gain. Calamari migrates old checkpoints in place on f
 (`*.h5` becomes `*.h5_v3`), so point it at a copy. It needs its own environment: it installed with
 Python 3.10 and TensorFlow 2.15, while Python 3.12 with TensorFlow 2.21 failed to resolve.
 
-### Optional: Unlimited-OCR-2 as an extra voter
+### Optional: Unlimited-OCR-2 for doubtful lines
 
 [`baidu/Unlimited-OCR-2`](https://huggingface.co/baidu/Unlimited-OCR-2) is a document-OCR
 vision model. On three scan pages of one book it had the best mean CER (0.068 against 0.097
 for Kraken and 0.108 for Tesseract, measured through different input paths, so a rough
-comparison). It can swap diacritics in ways that change meaning, so it joins as a
-zero-confidence voter: it loses every confidence-weighted choice and mostly surfaces as
-merge suggestions. The exception is a line where Kraken and Tesseract both misread Greek as
-Latin lookalikes; there its reading is chosen. Serve it yourself behind an
+comparison). It can swap diacritics in ways that change meaning, so it never decides the text.
+It is sent a page only when the engines read a line very differently or read nothing, and its
+reading of each doubtful line is offered as a suggestion in the review UI. Exported text does
+not change; the CLI only counts the suggestions, so use the flag there to see how many lines
+are in doubt. The whole page image goes to the URL you give. For the review UI, set
+`OMNIOCR_ENABLE_VLM=true` and `OMNIOCR_UNLIMITED_OCR_URL`. Serve it yourself behind an
 OpenAI-compatible endpoint (SGLang on Linux with a GPU; nothing in this package imports
 torch for it) and pass the URL:
 
@@ -175,7 +178,7 @@ torch for it) and pass the URL:
 omniocr run book.pdf --engine ensemble --unlimited-ocr-url http://localhost:30000/v1
 ```
 
-It joins polytonic, ancient and Byzantine pages; the CLI rejects the flag for any other
+It reads polytonic, ancient and Byzantine pages; the CLI rejects the flag for any other
 `--script` or for `--engine tesseract`. Expect minutes per page on a laptop GPU;
 if the server fails or times out (600 s), it is skipped for one timeout's length rather than
 retried. See [docs/ENGINE_ACCURACY.md](docs/ENGINE_ACCURACY.md).
@@ -236,9 +239,11 @@ LAYOUT         Kraken pageseg, falling back to Tesseract when it returns zero li
      ↓
 ROUTE          Script → engine selection
      ↓
-RECOGNIZE      Tesseract · Kraken · Calamari (opt-in) · VLM (opt-in) · Unlimited-OCR-2 (opt-in)
+RECOGNIZE      Tesseract · Kraken · Calamari (opt-in)
      ↓
 RECONCILE      Script-aware / confidence-weighted vote
+     ↓
+SECOND LOOK    Unlimited-OCR-2 or cloud VLM (opt-in), only for pages with doubtful lines
      ↓
 POST-CORRECT   NFC · diacritic validation · ligature and abbreviation expansion ·
                lexicon highlighting            ← all suggest-only

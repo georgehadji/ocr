@@ -1,4 +1,4 @@
-"""Tests for VLMEngine — optional cloud-API adapter with grounding guard."""
+"""Tests for VLMEngine — optional cloud-API adapter."""
 
 from __future__ import annotations
 
@@ -183,10 +183,8 @@ class TestDownscaling:
 class TestCoordinateRoundTrip:
     """Downscaled images return downscaled boxes — they must be scaled back.
 
-    Regression: without this, boxes stay in the shrunken image's pixel space,
-    never overlap the full-resolution engine boxes, and the grounding guard
-    discards every VLM block — the engine goes silently dead while still
-    being billed for every page.
+    Regression: without this, boxes stay in the shrunken image's pixel space
+    and point at the wrong part of the full-resolution page.
     """
 
     def test_coordinates_are_mapped_back_to_full_page_space(self) -> None:

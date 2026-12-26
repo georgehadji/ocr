@@ -12,10 +12,10 @@ from pathlib import Path
 
 import pytest
 
+from omniocr.application.pipeline import PipelineOrchestrator
 from omniocr.composition.desktop import create_ensemble_pipeline
 from omniocr.domain.models import Script, TenantContext
 from omniocr.domain.result import Err
-from omniocr.infrastructure.grounding import GroundedEngine
 from omniocr.infrastructure.resilience import CircuitBreakerEngine
 from omniocr.infrastructure.unlimited_ocr import DEFAULT_MAX_EDGE_PX, UnlimitedOCREngine
 from omniocr.interfaces import cli
@@ -152,33 +152,35 @@ def test_pages_are_sent_at_ingest_resolution() -> None:
     assert _engine()._max_edge_px == DEFAULT_MAX_EDGE_PX == 3508
 
 
-def test_ensemble_adds_unlimited_ocr_only_when_url_given() -> None:
-    def names(pipeline: object) -> set[str]:
-        by_script = pipeline._router._by_script  # type: ignore[attr-defined]
-        return {engine.name for engines in by_script.values() for engine in engines}
-
-    without = create_ensemble_pipeline(tesseract_language="grc", kraken_model_path="x.mlmodel")
-    with_url = create_ensemble_pipeline(
+def _pipeline(**options: object) -> PipelineOrchestrator:
+    return create_ensemble_pipeline(
         tesseract_language="grc",
         kraken_model_path="x.mlmodel",
-        unlimited_ocr_url="http://localhost:30000/v1",
+        **options,  # type: ignore[arg-type]
     )
 
-    assert "unlimited_ocr" not in names(without)
-    assert "unlimited_ocr" in names(with_url)
+
+def test_vision_models_read_pages_and_never_vote() -> None:
+    assert _pipeline()._page_readers == ()
+
+    pipeline = _pipeline(unlimited_ocr_url="http://localhost:30000/v1", vlm_api_key="k")
+    voters = {e.name for engines in pipeline._router._by_script.values() for e in engines}  # type: ignore[attr-defined]
+    assert voters == {"kraken", "tesseract"}
+    # The measured model first; `run --json` still lists both.
+    assert [reader.name for reader in pipeline._page_readers] == ["unlimited_ocr", "vlm"]
+    assert {"unlimited_ocr", "vlm"} <= {engine.name for engine in pipeline.engines()}
 
 
-def test_ensemble_guards_unlimited_ocr_with_a_breaker_not_retries() -> None:
-    pipeline = create_ensemble_pipeline(
-        tesseract_language="grc",
-        kraken_model_path="x.mlmodel",
-        unlimited_ocr_url="http://localhost:30000/v1",
-    )
-    by_script = pipeline._router._by_script  # type: ignore[attr-defined]
-    [engine] = [e for e in by_script[Script.POLYTONIC] if e.name == "unlimited_ocr"]
-    assert isinstance(engine, GroundedEngine)
-    assert isinstance(engine.engine, CircuitBreakerEngine)
-    assert isinstance(engine.engine.engine, UnlimitedOCREngine)
+def test_a_script_only_tesseract_reads_gets_no_page_reader() -> None:
+    """With one engine every line is uncorroborated, so every page would be sent."""
+    pipeline = _pipeline(script=Script.MODERN, unlimited_ocr_url="http://localhost:30000/v1")
+    assert pipeline._page_readers == ()
+
+
+def test_unlimited_ocr_is_guarded_by_a_breaker_not_retries() -> None:
+    [reader] = _pipeline(unlimited_ocr_url="http://localhost:30000/v1")._page_readers
+    assert isinstance(reader, CircuitBreakerEngine)
+    assert isinstance(reader.engine, UnlimitedOCREngine)
 
 
 def test_cli_rejects_unlimited_ocr_with_tesseract(tmp_path: Path) -> None:

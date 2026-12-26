@@ -7,7 +7,7 @@ This edition does not wire adapters itself. It delegates to the core
 composition root and supplies only what is genuinely cloud-specific — its
 settings. Re-wiring the pipeline here would silently drop the
 invariants ``create_ensemble_pipeline`` enforces (resilience decorators, the
-VLM grounding guard, script lexicons, promoted-model routing).
+VLM wiring, script lexicons, promoted-model routing).
 """
 
 from __future__ import annotations

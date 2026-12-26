@@ -288,6 +288,9 @@ The conclusion is unchanged: Kraken wins the corpus and loses scan-2.
 
 ## Update, 2026-11-04: Unlimited-OCR-2 as an opt-in voter
 
+> Superseded wiring: since 2026-12-26 it no longer votes (see that update below). The
+> accuracy figures here still stand.
+
 [`baidu/Unlimited-OCR-2`](https://huggingface.co/baidu/Unlimited-OCR-2), a
 dedicated document-OCR VLM, was run on the three scan fixtures through the
 model's own `model.infer` (bf16, one 8 GB laptop GPU, ~140–175 s and 7.4 GB peak
@@ -383,6 +386,41 @@ rate 1e-4, CPU, about 9.6 minutes per fold.
 About 18% fewer character errors and 29% fewer word errors. Limits: one book and typeface,
 about 90 training lines, one hyperparameter setting, no held-out book. Expect less on a
 different face.
+
+## Update, 2026-12-26: a vision model for doubtful lines
+
+Can a vision model repair the lines the ensemble reads badly? Measured on the three scan
+fixtures (three pages of one book) with the default Kraken model and Tesseract `grc`.
+
+**Finding the bad lines.** The character distance between the two engines' readings ranks bad
+lines better than their confidence does (AUROC 0.94). At 0.15 it flags 30 of 141 lines and
+catches 13 of the 15 worst. The engines average 0.116 CER on those 30.
+
+**Reading them.** "Reviewer" is the CER if a person always keeps the better of the two texts.
+
+| Model and input | CER | Better / worse than the ensemble | Reviewer |
+|---|---|---|---|
+| LightOnOCR-1B, line crop (best of five setups) | 0.760 | 4 / 10 | 0.104 |
+| Unlimited-OCR-2, line crop (best setup) | 0.555 | 8 / 10 | 0.089 |
+| **Unlimited-OCR-2, whole page** | **0.072** | **16 / 9** | **0.057** |
+
+Crops fail because both models are built to read pages. On lines that were *not* flagged the
+whole-page reading is worse than the ensemble (0.079 against 0.036, 56 lines), which is why only
+flagged lines get a suggestion.
+
+**Placing them.** The model may join a paragraph's lines, so a line is found by approximate
+search in the page text. Searching for lines in the *wrong* page's reading gave a false match
+only for lines of 6 and 10 characters, so lines under 12 are flagged and not matched.
+
+**Through the real pipeline.** Kraken, Tesseract and the HTTP client ran for real, with a local
+server replaying the recorded page readings: one call per page, 30 suggestions, 5 lines not
+located, 1 rejected. On the 27 suggestions with a reference, CER is 0.113 for the ensemble and
+0.080 for the suggestion (15 better, 9 worse). Nine in 27 are worse, so each needs a look at the
+image.
+
+Limits: 30 lines, one book, one typeface. Both cut-offs (0.15, 0.35) were chosen on these pages.
+Reading a page took 92–112 s and peaked at 8.3 GB on an 8 GB laptop GPU. The cloud VLM was not
+measured in this role.
 
 ## Reproducing
 

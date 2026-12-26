@@ -8,6 +8,32 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ## [Unreleased]
 
+### Changed — a vision model checks doubtful lines instead of voting
+
+- `--unlimited-ocr-url` and `OMNIOCR_VLM_API_KEY` no longer add a voter to every page. The model is
+  sent a page only when Kraken and Tesseract read some line at least 15% differently, when only one
+  of them read it, or when they read nothing. Off by default, as before.
+- Its reading of a doubtful line is a suggestion in the review UI (`vlm_reading`) and never the
+  exported text. **CLI, server and cloud exports therefore no longer contain any vision-model text**;
+  there the suggestions are only counted.
+- A reading more than 35% away from every engine's is withheld and the line flagged
+  (`vlm_divergent`). Lines that cannot be found in it are flagged `vlm_not_located`, and every
+  doubtful line is flagged `vlm_unavailable` when the model cannot be reached.
+- A page the engines read nothing on carries the model's text as `DocumentPage.unverified_text`,
+  shown in the review UI and never exported.
+- "Accept all reversible" skips `vlm_reading`, so an unread guess cannot become training data.
+- With both models configured, Unlimited-OCR is asked first and the cloud VLM only if it fails.
+
+### Fixed
+
+- Accepting a suggestion in the review UI now sticks. The line's text box remembered the old text
+  and wrote it back on the next redraw, for "Accept", edit mode and "Accept all reversible" alike.
+
+### Removed
+
+- `infrastructure/grounding.py` (`GroundedEngine`, `GroundingGuard`). It compared box positions so
+  that vision models could vote; comparing the text itself replaces it.
+
 ## [0.2.0] - 2026-11-22
 
 ### Added — the implicit state machines are explicit (PR #43)

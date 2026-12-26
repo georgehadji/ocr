@@ -16,7 +16,6 @@ from omniocr.infrastructure.preprocess import (
     OtsuProcessor,
     SauvolaProcessor,
 )
-from omniocr.infrastructure.grounding import GroundedEngine
 from omniocr.infrastructure.model_manifest import (
     MANIFEST_PATH,
     ModelManifest,
@@ -51,8 +50,9 @@ from omniocr.infrastructure.calamari import CalamariEngine
 from omniocr.infrastructure.unlimited_ocr import UnlimitedOCREngine
 from omniocr.infrastructure.vlm import VLMEngine
 
-# The scripts the ensemble routes to Kraken and the opt-in voters; every other
-# script falls through to Tesseract alone.
+# The scripts the ensemble routes to Kraken and the opt-in Calamari voter, and
+# the only ones a vision model reads. Every other script falls through to
+# Tesseract alone, where no second engine exists to disagree with.
 ENSEMBLE_SCRIPTS = (Script.ANCIENT, Script.BYZANTINE, Script.POLYTONIC)
 
 
@@ -204,19 +204,21 @@ def create_ensemble_pipeline(
     Kraken's model is checked against the pinned manifest hash first (an empty
     ``kraken_model_path`` means the manifest default), and the layout analyzer falls back to Tesseract when Kraken finds no lines.
 
-    When ``vlm_api_key`` is provided, a VLM engine is added as an opt-in
-    second opinion for those scripts. The VLM endpoint and model
+    ``unlimited_ocr_url`` and ``vlm_api_key`` each add a vision model as an
+    opt-in *page reader* for those scripts. It never votes. It is sent a page
+    only when the engines read some line very differently or read nothing, and
+    its text reaches the reviewer as suggestions (``application/arbitration.py``).
+    Unlimited-OCR-2, the one that was measured in this role, is asked first; the
+    cloud VLM is asked only when it is alone or Unlimited-OCR fails.
+
+    The VLM endpoint and model
     default to ``vlm.DEFAULT_API_URL`` / ``vlm.DEFAULT_VLM_MODEL`` (OpenRouter)
     — set ``vlm_api_url`` to use a different OpenAI-compatible provider. The
     defaults are not restated here: this root previously hardcoded an OpenAI
     fallback URL while passing an OpenRouter model id, which sent
-    ``google/...`` to a provider that does not serve it. When
-    ``unlimited_ocr_url`` is provided, Unlimited-OCR-2 served at that
-    OpenAI-compatible endpoint joins the same scripts as a further opt-in
-    voter. Both are wrapped in ``GroundedEngine``, which drops blocks over
-    regions Tesseract read as empty, so a model's unaudited output never
-    reaches the reconciler. The VLM is also wrapped in ``RetryingEngine`` for
-    transient-failure resilience. When ``calamari_model_glob`` is provided, a
+    ``google/...`` to a provider that does not serve it. The VLM is wrapped in
+    ``RetryingEngine`` for transient-failure resilience.
+    When ``calamari_model_glob`` is provided, a
     Calamari subprocess engine (GPLv3, never imported) joins the same scripts
     as a voter, also in a ``RetryingEngine``.
     Unlimited-OCR is not retried: its failures are mostly ten-minute timeouts
@@ -234,28 +236,26 @@ def create_ensemble_pipeline(
     }
     default: tuple[IOCREngine, ...] = (tesseract,)
 
-    if vlm_api_key is not None:
-        vlm = VLMEngine(
-            api_key=vlm_api_key,
-            api_url=vlm_api_url or DEFAULT_VLM_API_URL,
-            model=vlm_model,
-            max_edge_px=vlm_max_edge_px,
-        )
-        retrying_vlm = GroundedEngine(RetryingEngine(vlm), tesseract)
-        for script_key in ENSEMBLE_SCRIPTS:
-            by_script[script_key] = (*by_script[script_key], retrying_vlm)
-
+    page_readers: list[IOCREngine] = []
     if unlimited_ocr_url is not None:
-        guarded_unlimited = GroundedEngine(
+        page_readers.append(
             CircuitBreakerEngine(
                 UnlimitedOCREngine(api_url=unlimited_ocr_url, model=unlimited_ocr_model),
                 failure_threshold=1,
                 reset_timeout=UnlimitedOCREngine.timeout_s,
-            ),
-            tesseract,
+            )
         )
-        for script_key in ENSEMBLE_SCRIPTS:
-            by_script[script_key] = (*by_script[script_key], guarded_unlimited)
+    if vlm_api_key is not None:
+        page_readers.append(
+            RetryingEngine(
+                VLMEngine(
+                    api_key=vlm_api_key,
+                    api_url=vlm_api_url or DEFAULT_VLM_API_URL,
+                    model=vlm_model,
+                    max_edge_px=vlm_max_edge_px,
+                )
+            )
+        )
 
     # Kraken segmentation returns zero lines with no error on grainy
     # scans; without a fallback those pages vanish from the output.
@@ -292,6 +292,7 @@ def create_ensemble_pipeline(
         event_bus=event_bus,
         max_workers=workers if workers > 1 else None,
         variants=_variant_processors(variants),
+        page_readers=page_readers if script in ENSEMBLE_SCRIPTS else (),
     )
 
 

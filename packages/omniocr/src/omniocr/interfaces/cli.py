@@ -836,8 +836,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--unlimited-ocr-url",
         metavar="URL",
         help=(
-            "add Unlimited-OCR-2 served at this OpenAI-compatible endpoint as an "
-            "extra voter (kraken/ensemble engines only)"
+            "ask Unlimited-OCR-2, served at this OpenAI-compatible endpoint, about pages "
+            "where the engines disagree. Its readings are suggestions: they are counted "
+            "here and shown in the review UI, never exported (kraken/ensemble engines only)"
         ),
     )
     run.add_argument(
