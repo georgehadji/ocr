@@ -428,6 +428,29 @@ Limits: 30 lines, one book, one typeface. Both cut-offs (0.15, 0.35) were chosen
 Reading a page took 92–112 s and peaked at 8.3 GB on an 8 GB laptop GPU. The cloud VLM was not
 measured in this role.
 
+## Update, 2026-12-26: 18 lines of the scan references did not match the print
+
+Two independent readings of the three pages agreed with each other and not with the reference in
+24 lines. Each was compared with an enlarged crop of the print. In 18 the reference was wrong: a
+modernized or completed word (`πόλης` for the printed `πόλεως`, `δὲν` for `δὲ`), a wrong accent, or
+a wrong letter. Those lines are corrected: 7 on scan-1, 4 on scan-2, 7 on scan-3. Five more, where
+the print is damaged or shows no accent, are unchanged and listed in appendix A of
+[PROOFREAD_PLAN.md](PROOFREAD_PLAN.md). The last differed only in the character used for a numeral
+sign.
+
+Same engines, models and input paths as in the 2026-11-03 table. Scored against the old references,
+this run gives that table's figures exactly, so the whole difference comes from the references:
+
+| Fixture | Kraken CER | Tesseract CER | Kraken WER | Tesseract WER |
+|---|---|---|---|---|
+| `polytonic-scan-1` | **0.0469** | 0.0735 | **0.1916** | 0.3116 |
+| `polytonic-scan-2` | 0.1758 | **0.1628** | 0.4464 | **0.4040** |
+| `polytonic-scan-3` | **0.0607** | 0.0812 | **0.2500** | 0.3182 |
+| **mean** | **0.0945** | 0.1058 | **0.2960** | 0.3446 |
+
+Every figure above that was scored on these three pages uses the old references and is probably
+slightly too high; only this table was measured again. Kraken still wins the corpus and loses scan-2.
+
 ## Reproducing
 
 Kraken runs at roughly 60–90 s per page per model on CPU, so all three models
