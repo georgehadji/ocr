@@ -170,7 +170,9 @@ It is sent a page only when the engines read a line very differently or read not
 reading of each doubtful line is offered as a suggestion in the review UI. Exported text does
 not change; the CLI only counts the suggestions, so use the flag there to see how many lines
 are in doubt. The whole page image goes to the URL you give. For the review UI, set
-`OMNIOCR_ENABLE_VLM=true` and `OMNIOCR_UNLIMITED_OCR_URL`. Serve it yourself behind an
+`OMNIOCR_ENABLE_VLM=true` and `OMNIOCR_UNLIMITED_OCR_URL` (or `OMNIOCR_VLM_API_KEY` for a
+cloud model). The server and cloud editions ignore all three and log a warning, because their
+API returns only the exported text. Serve Unlimited-OCR-2 yourself behind an
 OpenAI-compatible endpoint (SGLang on Linux with a GPU; nothing in this package imports
 torch for it) and pass the URL:
 

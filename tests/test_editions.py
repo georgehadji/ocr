@@ -9,12 +9,14 @@ than assumed.
 from __future__ import annotations
 
 import inspect
+import logging
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from editions.common.worker import queue_id, result_path, run_job
+from omniocr.application.pipeline import PipelineOrchestrator
 from omniocr.domain.errors import ExportError
 from omniocr.domain.models import DocumentStructure, TenantContext
 from omniocr.domain.result import Err, Ok
@@ -55,6 +57,55 @@ def test_run_ocr_job_takes_the_stored_upload_not_bytes() -> None:
     from editions.server.composition import run_ocr_job
 
     assert list(inspect.signature(run_ocr_job).parameters) == ["job_id", "upload", "tenant"]
+
+
+# ------------------------------------------------------------- no vision models
+
+
+def _edition_pipeline(edition: str, settings: Settings) -> PipelineOrchestrator:
+    if edition == "server":
+        from editions.server.composition import create_server_pipeline
+
+        return create_server_pipeline(settings)
+    from editions.cloud.composition import create_cloud_pipeline
+
+    return create_cloud_pipeline(settings)
+
+
+@pytest.mark.parametrize("edition", ["server", "cloud"])
+def test_no_page_reader_is_built_even_with_the_vision_settings_on(
+    edition: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """``run_job`` keeps only the exported text, so a vision model's suggestions
+    were thrown away after the page images had been sent to it."""
+    settings = Settings(
+        kraken_model_path="not-a-real-model.mlmodel",
+        enable_vlm=True,
+        vlm_api_key="hunter2",
+        unlimited_ocr_url="http://gpu:8000/v1",
+    )
+
+    with caplog.at_level(logging.WARNING):
+        pipeline = _edition_pipeline(edition, settings)
+
+    assert pipeline._page_readers == ()
+    assert {engine.name for engine in pipeline.engines()} == {"kraken", "tesseract"}
+    # The worker may have the switch on when the API does not, so it says so too.
+    (message,) = [r.getMessage() for r in caplog.records]
+    assert "OMNIOCR_ENABLE_VLM" in message
+    assert "hunter2" not in message
+
+
+@pytest.mark.parametrize("edition", ["server", "cloud"])
+def test_an_edition_with_the_vision_switch_off_warns_about_nothing(
+    edition: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    settings = Settings(kraken_model_path="not-a-real-model.mlmodel")
+
+    with caplog.at_level(logging.WARNING):
+        _edition_pipeline(edition, settings)
+
+    assert caplog.records == []
 
 
 # ------------------------------------------------------------------- run_job

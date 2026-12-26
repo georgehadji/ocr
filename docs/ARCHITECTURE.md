@@ -206,7 +206,8 @@ Dependencies point inward: `interfaces (UI/API) → infrastructure → applicati
 - **composition roots** — one per edition, wiring ports to adapters:
   - **Desktop** (primary): offline, CPU, Streamlit/Tauri, bundles Tesseract + Kraken; VLM off.
   - **Server Standalone**: FastAPI + RQ + static UI, self-hosted.
-  - **Cloud**: FastAPI + Celery + Redis, multi-tenant (`TenantContext`), GPU workers, VLM on.
+  - **Cloud**: FastAPI + Celery + Redis, multi-tenant (`TenantContext`), GPU workers; VLM never wired
+    (nor in Server), because the API returns no suggestions.
 
 ---
 

@@ -15,7 +15,7 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
   of them read it, or when they read nothing. Off by default, as before.
 - Its reading of a doubtful line is a suggestion in the review UI (`vlm_reading`) and never the
   exported text. **CLI, server and cloud exports therefore no longer contain any vision-model text**;
-  there the suggestions are only counted.
+  the CLI only counts the suggestions.
 - A reading more than 35% away from every engine's is withheld and the line flagged
   (`vlm_divergent`). Lines that cannot be found in it are flagged `vlm_not_located`, and every
   doubtful line is flagged `vlm_unavailable` when the model cannot be reached.
@@ -26,6 +26,11 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ### Fixed
 
+- The server and cloud editions no longer send page images to a vision model. With
+  `OMNIOCR_ENABLE_VLM` on they sent pages to the model behind `OMNIOCR_UNLIMITED_OCR_URL` or
+  `OMNIOCR_VLM_API_KEY` and discarded its answers, since their API returns only the exported text.
+  They now ignore all three settings and log a warning when the switch is on. Of the editions, only
+  the desktop review UI uses these settings.
 - A vision model's suggestion no longer completes a word the print cuts across two lines (`ἀκό-`
   became `ἀκόμη` while `μη` stayed on the next line). The word is cut where the line cuts it.
 - Accepting a suggestion in the review UI now sticks. The line's text box remembered the old text
