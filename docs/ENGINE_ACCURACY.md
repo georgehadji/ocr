@@ -422,7 +422,7 @@ image.
 answering: 30 suggestions, 5 not located, 1 rejected, CER 0.113 against 0.081 (15 better,
 9 worse), 152–192 s per page. Six of the nine worse ones ended in a word printed across two lines,
 which the model had joined. Cutting such words where the line cuts them brings the suggestions,
-rescored on the same live readings, to 0.066 (20 better, 5 worse).
+from the pipeline run again on the same live readings, to 0.067 (19 better, 5 worse).
 
 Limits: 30 lines, one book, one typeface. Both cut-offs (0.15, 0.35) were chosen on these pages.
 Reading a page took 92–112 s and peaked at 8.3 GB on an 8 GB laptop GPU. The cloud VLM was not
