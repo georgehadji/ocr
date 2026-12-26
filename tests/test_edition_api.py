@@ -92,6 +92,20 @@ def test_the_app_reports_the_installed_package_version(tmp_path: Path) -> None:
     assert client.get("/openapi.json").json()["info"]["version"] == version("omniocr")
 
 
+@pytest.mark.parametrize("enable_vlm", [True, False])
+def test_the_api_warns_at_start_up_that_the_vision_switch_does_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, enable_vlm: bool
+) -> None:
+    settings = _settings(tmp_path, enable_vlm=enable_vlm, vlm_api_key="hunter2")
+    caplog.clear()
+
+    create_app("test", _FakeQueue(settings), settings)
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert len(messages) == int(enable_vlm)
+    assert all("OMNIOCR_ENABLE_VLM" in m and "hunter2" not in m for m in messages)
+
+
 def test_the_app_still_starts_when_the_package_metadata_is_missing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

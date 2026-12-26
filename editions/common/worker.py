@@ -30,6 +30,21 @@ class JobFailed(RuntimeError):
     """
 
 
+def warn_if_vlm_enabled(settings: Settings) -> None:
+    """Say that the server and cloud editions ignore ``OMNIOCR_ENABLE_VLM``.
+
+    A vision model's answer is a suggestion or unverified text, never exported
+    text, and ``run_job`` keeps only the export. Sending it page images would
+    cost money and disclose the page for an answer nobody can see.
+    """
+    if settings.enable_vlm:
+        _LOG.warning(
+            "OMNIOCR_ENABLE_VLM is on, but the server and cloud editions never use a vision "
+            "model: their API returns only the exported text, which holds no suggestions. "
+            "No page is sent to one. Use the desktop review UI to see suggestions"
+        )
+
+
 def failure_reason(exc_text: str | None) -> str:
     """The client-safe reason for a failed job, from its recorded exception text.
 

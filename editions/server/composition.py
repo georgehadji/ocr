@@ -15,7 +15,7 @@ from omniocr.infrastructure.config import Settings
 from omniocr.infrastructure.prometheus_metrics import PageMetricsBus, worker_metrics
 from omniocr.ports.interfaces import IEventBus
 
-from editions.common.worker import result_path, run_job
+from editions.common.worker import result_path, run_job, warn_if_vlm_enabled
 
 
 def create_server_pipeline(
@@ -27,15 +27,15 @@ def create_server_pipeline(
     Queuing is handled externally by RQ; the pipeline runs synchronously
     inside the worker process. Engines, routing and post-correction come from
     the shared composition root, so this edition cannot drift from the
-    invariants the core enforces.
+    invariants the core enforces. No vision model is wired: ``run_job`` keeps
+    only the exported text, so its suggestions would be lost.
     """
     cfg = settings or Settings.from_env()
+    warn_if_vlm_enabled(cfg)
     return create_ensemble_pipeline(
         tesseract_language=cfg.tesseract_language,
         kraken_model_path=cfg.kraken_model_path,
         script=Script.POLYTONIC,
-        vlm_api_key=cfg.vlm_api_key if cfg.enable_vlm else None,
-        unlimited_ocr_url=cfg.unlimited_ocr_url if cfg.enable_vlm else None,
         event_bus=event_bus,
         workers=cfg.max_workers,
     )

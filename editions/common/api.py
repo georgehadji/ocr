@@ -30,7 +30,7 @@ from omniocr.infrastructure.prometheus_metrics import ApiMetrics, render
 from omniocr.infrastructure.security import validate_upload
 from omniocr.ports.interfaces import IJobQueue, JobState, JobStatus
 
-from editions.common.worker import queue_id, result_path
+from editions.common.worker import queue_id, result_path, warn_if_vlm_enabled
 
 _JOB_ID = re.compile(r"^[0-9a-f]{32}$")
 _CHUNK_BYTES = 1024 * 1024
@@ -190,6 +190,7 @@ def _package_version() -> str:
 
 def create_app(title: str, queue: IJobQueue, settings: Settings) -> FastAPI:
     """The FastAPI app for an edition: its queue, plus same-origin-by-default security."""
+    warn_if_vlm_enabled(settings)
     app = FastAPI(title=title, version=_package_version())
     app.add_middleware(
         CORSMiddleware,
