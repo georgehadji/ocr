@@ -1,6 +1,6 @@
 # `--proofread`: every line checked twice against the print
 
-**Status:** 2026-12-27. The building blocks of step 2 are written and nothing uses them yet; `--proofread` does not exist.
+**Status:** 2026-12-27. Steps 2 to 5 are built: `omniocr run --proofread`, and the review UI that shows its answers.
 Step 3 is measured ([ENGINE_ACCURACY.md](ENGINE_ACCURACY.md)) and the result is **go**: Claude Opus 5.6 with Gemini 4 Neon
 made at most 1 wrong change in 104 and left 79 of 427 errors. Opus reading twice left 38 and made at most 2 wrong changes
 in 117; whether it passes too depends on two damaged letters that a person must judge. The fixtures are corrected but not yet checked by a person (step 1).
@@ -390,8 +390,9 @@ was in corrections too far from the OCR line to count as agreed. A fake that fin
 Continue only if one setup makes at most 1 wrong change in about 120 agreed ones, and leaves less than half of the
 OCR's errors. Otherwise stop; the corrected fixtures and the `ChatClient` split are still worth having.
 
-Three pages of one book are a small sample. Before offering the feature for general use, measure a second book
-([TRANSCRIBE.md](../tests/corpus/TRANSCRIBE.md)).
+Three pages of one book were a small sample, so six pages of three other books were measured on 2026-12-27: 1 wrong
+change in 138 agreed ones, and 163 of 645 errors left. Both pass the limit above. The wrong change replaced a printed
+spelling with the standard one.
 
 ## 9. Decisions for the project owner
 

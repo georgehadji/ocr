@@ -201,8 +201,9 @@ The answers are stored in `~/.omniocr/proofread`, so a second run sends nothing.
 of the book. The review UI needs the same `OMNIOCR_PROOFREAD_MODELS` and `OMNIOCR_VLM_API_URL` to
 find them, and never asks a proofreading model itself. It marks the changed words, shows the print
 for lines the readings do not settle, and has a button that accepts the changes both readings agree
-on for one page. Look through those first: on three scan pages, at most 1 of 104 agreed changes was
-wrong ([measurement](docs/ENGINE_ACCURACY.md)), but that is one book and one typeface.
+on for one page. Look through those first: on nine pages of four books, at most 2 of 242 agreed changes
+were wrong ([measurement](docs/ENGINE_ACCURACY.md)). One of them replaced a spelling the book prints
+with the standard one, a mistake that is easy to miss.
 
 It reads polytonic, ancient and Byzantine pages; the CLI rejects the flag for any other
 `--script` or for `--engine tesseract`. Expect minutes per page on a laptop GPU;
