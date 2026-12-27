@@ -26,6 +26,7 @@ from omniocr.domain.models import (
     TenantContext,
 )
 from omniocr.domain.result import Err, Ok, Result
+from omniocr.infrastructure.chat_client import ChatClient
 from omniocr.ports.interfaces import IOCREngine, RawPage
 
 # Single source of truth for the defaults. Composition roots must reference
@@ -81,26 +82,25 @@ class VLMEngine(IOCREngine):
         ),
         max_edge_px: int = DEFAULT_MAX_EDGE_PX,
     ) -> None:
-        # api_url is operator/env-configured, not per-request input — but a
-        # misconfigured value (file://, custom scheme) must fail at
-        # construction, not silently open something other than an HTTP API.
-        if not api_url.startswith(("http://", "https://")):
-            raise ValueError(f"VLMEngine api_url must be http(s), got: {api_url!r}")
         if max_edge_px < 1:
             raise ValueError("max_edge_px must be positive")
-        self._api_key = api_key
-        self._api_url = api_url.rstrip("/")
+        self._client = ChatClient(
+            api_url=api_url,
+            api_key=api_key,
+            model=model,
+            timeout_s=self.timeout_s,
+            site_url=site_url,
+            site_name=site_name,
+        )
         self._model = model
-        self._site_url = site_url
-        self._site_name = site_name
         self._prompt = prompt
         self._max_edge_px = max_edge_px
 
     def __repr__(self) -> str:
-        masked = (
-            self._api_key[:8] + "..." + self._api_key[-4:] if len(self._api_key) > 12 else "***"
-        )
-        return f"VLMEngine(model={self._model!r}, api_url={self._api_url!r}, api_key={masked!r})"
+        key = self._client.api_key
+        masked = key[:8] + "..." + key[-4:] if len(key) > 12 else "***"
+        url = self._client.api_url
+        return f"VLMEngine(model={self._model!r}, api_url={url!r}, api_key={masked!r})"
 
     def extract(
         self, page: RawPage, context: TenantContext
@@ -160,65 +160,16 @@ class VLMEngine(IOCREngine):
             return image_bytes, 1.0
 
     def _call_api(self, image_bytes: bytes) -> Any:
-        """POST the image to the VLM API (OpenRouter-compatible) and return the parsed response.
+        """Send the image to the VLM API and return the parsed response.
 
         Expects bytes already sized by ``_downscale`` — the caller owns that so
         it can keep the scale factor needed to map coordinates back.
         """
-        import base64
-        import json
-        import urllib.request
-
-        encoded = base64.b64encode(image_bytes).decode("utf-8")
-        payload: dict[str, Any] = {
-            "model": self._model,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": self._prompt},
-                        # No `detail` hint: it is an OpenAI convention that
-                        # OpenRouter does not document for other providers, so
-                        # on the default Gemini model it is either ignored (and
-                        # misleading) or honoured as ~85 tokens (a thumbnail
-                        # that cannot resolve polytonic diacritics). Resolution
-                        # is controlled by actually resizing instead — see
-                        # _downscale.
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": f"data:image/png;base64,{encoded}"},
-                        },
-                    ],
-                }
-            ],
-            "max_tokens": self.max_tokens,
-            "temperature": 0.0,
-            "top_p": 1.0,
-        }
-        if "gemini" in self._model.lower():
-            payload["reasoning"] = {"effort": "minimal"}
-        elif "claude" in self._model.lower():
-            payload["reasoning"] = {"effort": "low"}
-
-        headers: dict[str, str] = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {self._api_key}",
-        }
-        if self._site_url:
-            headers["HTTP-Referer"] = self._site_url
-        if self._site_name:
-            headers["X-Title"] = self._site_name
-
-        request = urllib.request.Request(
-            f"{self._api_url}/chat/completions",
-            data=json.dumps(payload).encode("utf-8"),
-            headers=headers,
-            method="POST",
+        model = self._model.lower()
+        reasoning = "minimal" if "gemini" in model else "low" if "claude" in model else None
+        return self._client.complete(
+            self._prompt, [image_bytes], max_tokens=self.max_tokens, reasoning=reasoning
         )
-        with urllib.request.urlopen(  # nosec B310 - scheme validated in __init__
-            request, timeout=self.timeout_s
-        ) as response:
-            return json.loads(response.read().decode("utf-8"))
 
     def _engine_run(self) -> EngineRun:
         return EngineRun(

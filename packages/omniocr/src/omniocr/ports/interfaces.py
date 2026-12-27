@@ -19,6 +19,7 @@ from omniocr.domain.models import (
     Suggestion,
     TenantContext,
 )
+from omniocr.domain.proofreading import PageReading
 from omniocr.domain.result import Result
 from omniocr.domain.training import EvaluationReport, ModelCandidate, PromotedModel, TrainingSample
 
@@ -51,6 +52,20 @@ class IOCREngine(Protocol):
     def extract(
         self, page: RawPage, context: TenantContext
     ) -> Result[Sequence[OCRBlock], EngineError]: ...
+
+
+class IProofreader(Protocol):
+    """Compares a page's recognized lines with the print and reports what differs.
+
+    An answer that cannot be parsed is an ``Err``, never an empty
+    ``PageReading``: empty means that the page is correct.
+    """
+
+    name: str
+
+    def read(
+        self, page: RawPage, lines: Sequence[OCRLine], context: TenantContext
+    ) -> Result[PageReading, EngineError]: ...
 
 
 class ILayoutAnalyzer(Protocol):
