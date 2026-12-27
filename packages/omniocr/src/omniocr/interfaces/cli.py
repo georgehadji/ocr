@@ -811,7 +811,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
         if proofread is not None:
             print(
                 f"proofread: {proofread['agreed']} lines agreed, {proofread['disputed']} "
-                "disputed. These are suggestions: the exported text is unchanged."
+                "disputed. These are suggestions: the exported text is unchanged. To review "
+                "them, set OMNIOCR_PROOFREAD_MODELS="
+                f"{','.join(args.proofread_settings.proofread_models)} and open the same file in "
+                "the review UI."
             )
     if empty_pages and not args.json:
         print(f"{len(empty_pages)} pages had no text: {empty_pages}", file=sys.stderr)

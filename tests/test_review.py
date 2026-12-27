@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+import re
+from dataclasses import replace
+
+import pytest
+
+from omniocr.application.proofreading import PROOFREAD_AGREED, PROOFREAD_DISPUTED
 from omniocr.domain.models import (
     BBox,
     Confidence,
@@ -15,11 +21,16 @@ from omniocr.domain.models import (
     Script,
     Suggestion,
 )
+from omniocr.domain.proofreading import ProofreadReport
 from omniocr.infrastructure.review import (
     ReviewDocument,
+    agreed_changes,
     build_review_document,
     build_review_page,
+    changed_words_html,
     group_suggestions_by_reason,
+    pages_without_answers,
+    scaled_box,
 )
 
 
@@ -526,3 +537,48 @@ class TestPageImages:
 
         assert page_images(b"not an image") == []
         assert page_images(b"%PDF-1.7 truncated") == []
+
+
+def test_agreed_changes_skip_reviewed_lines_and_other_reasons() -> None:
+    page = build_review_page(
+        _page(),
+        b"",
+        {
+            "line-1-1": [Suggestion("line-1-1", "a", "b", PROOFREAD_AGREED)],
+            "line-1-2": [Suggestion("line-1-2", "a", "c", PROOFREAD_DISPUTED)],
+        },
+    )
+    assert [(line.line_id, text) for line, text in agreed_changes(page, {})] == [("line-1-1", "b")]
+    assert agreed_changes(page, {"line-1-1": "typed"}) == []
+
+
+@pytest.mark.parametrize(
+    ("current", "proposed", "plain"),
+    [
+        ("καὶ τὸν λόγον", "καὶ τὴν λόγον", "καὶ [τὸν]{τὴν} λόγον"),
+        ("ἕνα δύο", "ἕνα", "ἕνα[ δύο]"),
+        ("ἕνα", "ἕνα δύο", "ἕνα{ δύο}"),
+        ("<τὸν> & λόγον", "<τὴν> & λόγον", "[&lt;τὸν&gt;]{&lt;τὴν&gt;} &amp; λόγον"),
+        ("ἴδιο", "ἴδιο", "ἴδιο"),
+    ],
+)
+def test_changed_words_are_marked_and_escaped(current: str, proposed: str, plain: str) -> None:
+    marked = changed_words_html(current, proposed)
+    for tag, (left, right) in {"del": "[]", "ins": "{}"}.items():
+        marked = re.sub(f"<{tag}[^>]*>(.*?)</{tag}>", rf"{left}\1{right}", marked)
+    assert marked == plain
+
+
+def test_a_box_is_scaled_to_the_image_and_stays_on_the_page() -> None:
+    page = build_review_page(_page(), b"")  # 600 x 800
+    assert scaled_box(page, BBox(10, 20, 100, 40), 300) == (5, 10, 55, 30)
+    assert scaled_box(page, BBox(0, 780, 600, 40), 300, padding=10) == (0, 385, 300, 400)
+
+
+def test_pages_without_answers_are_only_those_that_were_to_be_proofread() -> None:
+    pages = (
+        _page(1),
+        replace(_page(2), proofread=ProofreadReport()),
+        replace(_page(3), proofread=ProofreadReport(errors=("no stored answer",))),
+    )
+    assert pages_without_answers(build_review_document(DocumentStructure(pages=pages), [])) == [3]

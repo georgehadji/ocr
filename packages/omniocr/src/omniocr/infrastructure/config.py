@@ -48,8 +48,8 @@ class Settings:
     vlm_api_key: str | None = field(default=None, repr=False)
     # Where the cloud page reader and ``--proofread`` send pages; None is OpenRouter.
     vlm_api_url: str | None = None
-    # The two models of ``omniocr run --proofread``. Setting them starts nothing:
-    # only that flag does.
+    # The two models of ``omniocr run --proofread``. Setting them sends nothing: only
+    # that flag does. The review UI shows the answers it stored for these models.
     proofread_models: tuple[str, ...] = ()
     # OpenAI-compatible endpoint serving Unlimited-OCR-2. Gated by
     # ``enable_vlm`` like the key above: it is a VLM, so it stays opt-in.

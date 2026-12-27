@@ -288,7 +288,7 @@ standard Greek (`ARCHITECTURE.md` §1).
 - `--engine tesseract` and other scripts are refused by the check that already exists for such flags.
 - Before the first page, stderr names the address and the models, and gives the largest possible number of requests.
 - Each progress line adds the agreed and disputed counts. The last line says that the exported text is
-  unchanged. From step 5 on it also says to open the book in the review UI, and which models to set.
+  unchanged, and which models to set before opening the book in the review UI.
 - `--json` gains one `proofread` object: `models`, `agreed`, `disputed`, `pages_incomplete`, `pages_order_doubtful`.
 - A page with a failed reading makes the exit code 1. The output is still written.
 - With `--workers N` and `--max-pages`, up to 2 × N extra pages may already be in progress, and they are billed. The
@@ -303,14 +303,15 @@ standard Greek (`ARCHITECTURE.md` §1).
   gets them, `omniocr run … --proofread`. That command says where the pages go before it sends one.
 - `VISION_REASONS`, a frozen set of `vlm_reading` and the `proofread_*` reasons, replaces the comparison in "Accept all
   reversible" (D6).
-- Differing words are marked, using `difflib`. The edit view shows only the first 30 characters of a suggestion, so
-  a wrong accent later in the line would be invisible.
+- Differing words are marked, using `difflib`, in the edit view as well. That view used to show only the first 30
+  characters of a suggestion, so a wrong accent later in the line was invisible. Readings of the print stand beside the
+  line, not in a closed panel: the page button is only honest when its changes can be seen.
 - Disputed lines show a crop of the print. The boxes are in 300 dpi pixels and the page image in the UI is smaller, so
   they are scaled as the reading-order overlay does.
 - Each page shows its unplaced text, failed readings and a note when the line order looks wrong.
 - **"Accept this page's agreed changes"**, under the page image. By hand there were 1,974 agreed lines, about 30 a
   page. One click each is not realistic, and one click for the whole book would break rule 1. This relaxes the present
-  rule of one line at a time, so it needs the project owner's approval (section 9). It skips every line the reviewer
+  rule of one line at a time, which the project owner approved (section 9). It skips every line the reviewer
   has edited or accepted: an agreed suggestion replaces the whole line, so it would erase their work.
 
 ## 5. Failure handling
@@ -363,7 +364,7 @@ Each step is one pull request and leaves the product working. The first three de
 | 2 | `ChatClient`, domain types, port, comparison, HTTP proofreader (4.1–4.3, 4.5, 4.6) | done 2026-12-27: tests pass; nothing is wired |
 | 3 | `scripts/check_proofread.py` and the measurement | done 2026-12-27: **go** |
 | 4 | Store, settings, composition, pipeline, CLI, the address for the cloud page reader, and `VISION_REASONS` in the bulk button (4.4, 4.7, 4.8, D6) | done 2026-12-27: tried with a test server on the same computer, not yet with paid models; the second run made no calls |
-| 5 | The rest of the review UI (4.9), `README`, `ARCHITECTURE.md`, changelog | a CLI run is reviewed in the UI without new calls |
+| 5 | The rest of the review UI (4.9), `README`, `ARCHITECTURE.md`, changelog | done 2026-12-27: a CLI run with a test server was reviewed in the browser without new calls |
 
 `VISION_REASONS` belongs to step 4 and not to step 5. Otherwise the settings of step 4 would let the bulk button
 accept readings nobody looked at.
@@ -399,7 +400,7 @@ Three pages of one book are a small sample. Before offering the feature for gene
 | 1 | Which models, and what spending limit? | step 3 | the fixture pages are already public in the repository, so only the cost is at stake |
 | 2 | Faint accents: as seen, or the normal spelling? It also settles the last five lines of appendix A. | step 3 | as seen, marked unsure: this follows rule 1 |
 | 3 | May agreed readings far from the OCR line be offered (4.3)? | step 4 | decided 2026-12-27: yes, always as disputed |
-| 4 | A button for one page's agreed changes (4.9)? | step 5 | yes, if step 3 passes |
+| 4 | A button for one page's agreed changes (4.9)? | step 5 | decided 2026-12-27: yes |
 
 ## 10. Left out
 

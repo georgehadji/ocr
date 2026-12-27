@@ -13,15 +13,17 @@ as the durable ground-truth record for training.
 from __future__ import annotations
 
 import html
-from collections.abc import Mapping, MutableMapping, Sequence
+import re
+from collections.abc import Container, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from difflib import SequenceMatcher
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Final, Tuple
 
 from omniocr.application.arbitration import VLM_READING
-from omniocr.application.proofreading import PROOFREAD_REASONS
+from omniocr.application.proofreading import PROOFREAD_AGREED, PROOFREAD_REASONS
 from omniocr.domain.corrections import Correction
 from omniocr.domain.errors import IngestError, TrainingError
 from omniocr.domain.models import (
@@ -34,6 +36,7 @@ from omniocr.domain.models import (
     Script,
     Suggestion,
 )
+from omniocr.domain.proofreading import ProofreadReport
 from omniocr.domain.result import Result
 from omniocr.infrastructure.ingest import DocumentPageSource, ImagePage
 from omniocr.ports.interfaces import ICorrectionStore
@@ -72,6 +75,7 @@ class ReviewPage:
     lines: Tuple[ReviewLine, ...] = field(default_factory=tuple)
     failures: Tuple[PageFailure, ...] = field(default_factory=tuple)
     unverified_text: str = ""
+    proofread: ProofreadReport | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,6 +127,7 @@ def build_review_page(
         lines=review_lines,
         failures=page.failures,
         unverified_text=page.unverified_text,
+        proofread=page.proofread,
     )
 
 
@@ -156,6 +161,26 @@ def group_suggestions_by_reason(
                 reason = suggestion.reason
                 counts[reason] = counts.get(reason, 0) + 1
     return counts
+
+
+def agreed_changes(page: ReviewPage, reviewed: Container[str]) -> list[tuple[ReviewLine, str]]:
+    """The corrections both readings make on ``page``, without the ``reviewed`` lines.
+
+    An agreed correction replaces the whole line, so it would erase what the
+    reviewer already typed or accepted there.
+    """
+    return [
+        (line, suggestion.suggestion_text)
+        for line in page.lines
+        if line.line_id not in reviewed
+        for suggestion in line.suggestions
+        if suggestion.reason == PROOFREAD_AGREED and suggestion.reversible
+    ]
+
+
+def pages_without_answers(document: ReviewDocument) -> list[int]:
+    """Pages that should have been proofread but lack a stored reading."""
+    return [page.number for page in document.pages if page.proofread and page.proofread.errors]
 
 
 def review_line_to_correction(
@@ -253,6 +278,45 @@ def confidence_style(confidence: float) -> tuple[str, str]:
     if confidence < 80:
         return "🟢", "#44aa44"
     return "✅", "#228822"
+
+
+def changed_words_html(current: str, proposed: str) -> str:
+    """``proposed`` with every word it changes marked beside the word it replaces.
+
+    A wrong accent is easy to miss in a whole line. Escaped here, as in
+    ``line_view_html``.
+    """
+    before, after = (re.findall(r"\s+|\S+", text) for text in (current, proposed))
+    parts: list[str] = []
+    for tag, i1, i2, j1, j2 in SequenceMatcher(None, before, after, autojunk=False).get_opcodes():
+        old, new = (html.escape("".join(words)) for words in (before[i1:i2], after[j1:j2]))
+        if tag == "equal":
+            parts.append(new)
+            continue
+        if old:
+            parts.append(f"<del style='background:#ff444422;margin-right:3px'>{old}</del>")
+        if new:
+            parts.append(f"<ins style='background:#22882233'>{new}</ins>")
+    return "".join(parts)
+
+
+def scaled_box(
+    page: ReviewPage, box: BBox, image_width: int, padding: int = 0
+) -> tuple[int, int, int, int]:
+    """``box`` as left, top, right, bottom in a page image ``image_width`` pixels wide.
+
+    Boxes are in the pipeline's pixel space (PDFs are read at 300 dpi); the
+    image in the review pane is smaller.
+    """
+    scale = image_width / page.width if page.width else 1.0
+    edges = (
+        max(box.x - padding, 0),
+        max(box.y - padding, 0),
+        min(box.right + padding, page.width),
+        min(box.bottom + padding, page.height),
+    )
+    left, top, right, bottom = (round(edge * scale) for edge in edges)
+    return left, top, right, bottom
 
 
 def line_view_html(display: str, confidence: float, changed: bool) -> str:
@@ -460,15 +524,19 @@ __all__ = [
     "UndoEntry",
     "UndoLog",
     "VISION_REASONS",
+    "agreed_changes",
     "build_review_document",
     "build_review_page",
+    "changed_words_html",
     "confidence_style",
     "group_suggestions_by_reason",
     "line_view_html",
     "page_images",
+    "pages_without_answers",
     "pending_commit",
     "persist_reviewed_lines",
     "read_session",
     "review_line_to_correction",
     "review_phase",
+    "scaled_box",
 ]
