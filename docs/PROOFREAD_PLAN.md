@@ -1,6 +1,6 @@
 # `--proofread`: every line checked twice against the print
 
-**Status:** plan, 2026-12-26. Step 1 (the fixtures) is done; no code is written.
+**Status:** plan, 2026-12-27. The fixtures are corrected but not yet checked by a person (step 1); no code is written.
 **Governing rules:** CLAUDE.md rule 1 (faithfulness), rule 4 (no engine calls in the UI), rule 7
 (strict typing); [ARCHITECTURE.md](ARCHITECTURE.md) §1.
 **Related:** [ENGINE_ACCURACY.md](ENGINE_ACCURACY.md) (measurements),
@@ -48,10 +48,13 @@ the transcription in 24 lines, so each was judged against the print:
 | Typing style only | 1 |
 | The readings are wrong | 0 |
 
+Only lines the OCR had found were compared. Reading the whole pages later turned up one more wrong line in the
+transcription (`polytonic-scan-2`, line 47).
+
 Two conclusions:
 
 1. No agreed error was found in 121 changes. With a sample this small, the true rate could still be about 2.5%.
-2. **The fixtures had to be corrected before they could measure this feature** (appendix A, done). Scored against
+2. **The fixtures had to be corrected before they could measure this feature** (appendix A). Scored against
    the old ones, a perfect reader would have appeared to be wrong in about one agreed change in six.
 
 Limits: one book, one typeface. The readings and the verdicts came from an interactive assistant, not from the API
@@ -70,7 +73,7 @@ of 0.555 or worse, whole pages 0.072. The model must see a large part of the pag
 | D4 | The model gets numbered OCR lines, not a blank page | Each change lands on a known line with a box. The risk is that a model trusts the text it is shown; phase 0 measures it. |
 | D5 | Whole lines are compared and offered, not single words | Only 85 lines were disputed, about one a page. Word-level merging would add code for little gain, and two alternatives for one word can be applied to the wrong place by `apply_suggestion`. |
 | D6 | "Accept all reversible" skips every proofreading suggestion | Accepted lines become training data. The button skips only `VLM_READING` today, so it would accept these unseen. |
-| D7 | Answers are saved on disk | This is also how a run reaches the reviewer: the CLI run fills the store, and the review UI, which runs OCR again on opening, finds the answers there. Checked on one page: both routes give the same image and the same text. |
+| D7 | Answers are saved on disk, and only the CLI asks for new ones | This is also how a run reaches the reviewer: the CLI run fills the store, and the review UI, which runs OCR again on opening, finds the answers there. If the UI asked for missing ones itself, opening a private document would send all its pages without a word. Checked on one page: both routes give the same image and the same text. |
 | D8 | CLI and desktop UI only | The server and cloud workers export text and drop suggestions, so they would pay for answers nobody sees. |
 | D9 | Proofreading replaces the cloud page reader | It covers doubtful lines and unread pages too. With both on, those pages would be billed three times. |
 
@@ -149,14 +152,15 @@ An answer that cannot be parsed is an `Err`, never an empty `PageReading`. Empty
 
 | One reading | The other | Result |
 |---|---|---|
+| X, far from the OCR line | anything | flag `proofread_divergent`, and X goes to `unplaced`; a close correction by the other reading is still a suggestion, `proofread_disputed` |
 | not text | not text | flag `proofread_not_text`; the reviewer empties the line |
-| not text | anything else | flag `proofread_disputed` |
-| X | X, both sure, X close to the OCR line | suggestion, `proofread_agreed` |
-| X | X, but one is unsure or X is far from the OCR line | suggestion, `proofread_disputed` |
-| X, far from the OCR line | anything else | flag `proofread_divergent`; the text goes to `unplaced` |
-| X | no change, Y, or no answer | each reading as a suggestion, `proofread_disputed` |
-| no change | unsure | flag `proofread_disputed` |
+| X | X, both sure | suggestion, `proofread_agreed` |
+| X | anything else, or the same X when one is unsure | each correction as a suggestion, `proofread_disputed` |
+| not text, or unsure without a correction | anything else, also unsure or no answer | flag `proofread_disputed` |
 | no change | no change or no answer | nothing |
+
+So a close correction is always offered, whatever the other reading says, and a line that any reading doubts is
+never passed over in silence.
 
 - `style_key(text)` maps typing variants (spaces before punctuation, quotation marks, dashes, raised digits, primes)
   to one form. Readings are equal when their keys are equal, and the one closer to the OCR line is offered. A change
@@ -166,7 +170,7 @@ An answer that cannot be parsed is an `Err`, never an empty `PageReading`. Empty
   By hand, 71 changes were far and 70 of them were agreed. About two thirds were lines under 12 characters,
   mostly page numbers, where one wrong character is already a large share.
 - Offering a far reading, even an agreed one, needs a change to `ARCHITECTURE.md` §1, which allows only close ones.
-  Until the project owner approves it (section 9), that row flags the line and puts the text in `unplaced`.
+  Until the project owner approves it (section 9), the first row applies.
 
 **Use case.** `Proofreader(first, second).review(raw_page, page, context) -> DocumentPage` makes the two calls at the
 same time (`ThreadPoolExecutor(2)`: it is all waiting), compares them and returns a copy of the page with the
@@ -214,9 +218,11 @@ does not turn this on, because `RetryingEngine` already repeats its calls.
 Text is normalized to NFC (rule 5). A bad answer is not asked for again: it was billed, and the same request is
 likely to give the same answer.
 
-After three failures in a row the proofreader stops calling and returns `Err` for the rest of the run. Without this, a
-dead server would hold a 74-page book for hours. `shortcut:` it does not recover by itself; running the command
-again asks only for the missing pages. Move to `CircuitBreakerEngine`'s rules if a long-lived process ever uses it.
+After three failed calls in a row the proofreader stops calling and returns `Err` for the rest of the run. Without this,
+a dead server would hold a 74-page book for hours. A failed call is no connection, a timeout, a 401, 402 or 429, or a
+5xx. Any answer sets the count back to zero, **even a bad one**: if three pages that overrun the token limit counted,
+every new run would stop at the same three, and the pages after them would never be read. `shortcut:` it does not
+recover by itself; running the command again asks only for the missing pages. Move to `CircuitBreakerEngine`'s rules if a long-lived process ever uses it.
 
 ### 4.7 `infrastructure/proofread_store.py`
 
@@ -228,8 +234,9 @@ sessions.
   own first answer, and everything would look agreed.
 - The organization id is left out on purpose: the CLI and the review UI use different ones, and would never find each
   other's answers.
-- Other models, another `--model`, `--lang` or `--variants` can change the key, and then the UI asks, and pays, again.
-  The CLI's last line therefore says which models to set before opening the book.
+- Other models, another `--model`, `--lang` or `--variants` can change the key, and then the UI finds no
+  stored answers. It says so and asks for nothing (4.9). The CLI's last line therefore says which models to set before
+  opening the book.
 - Only good answers are stored, written beside the target and then swapped. An unreadable file counts as absent.
 - Lines are stored by position, not by id.
 
@@ -240,20 +247,26 @@ sessions.
 | Setting | Meaning |
 |---|---|
 | `OMNIOCR_PROOFREAD_MODELS` | `A,B`, or `A,A` for one model reading twice. Empty means off. |
-| `OMNIOCR_VLM_API_URL` | The address. New: only code can change it today. |
+| `OMNIOCR_VLM_API_URL` | The address, for proofreading and for the cloud page reader. New: only code can change it today. |
 
-There is no separate on/off setting to contradict the first one. `problems()` reports models set while `enable_vlm` is
-off, a missing key when no address is set, and a number of names other than two.
+There is no separate on/off setting to contradict the first one, and `OMNIOCR_ENABLE_VLM` plays no part: the CLI asks a
+model only when given the flag, and the review UI never asks (4.9). `problems()` reports a missing key when no address is
+set, and a number of names other than two. Its present message that the key "is ignored" while `enable_vlm` is off must
+not appear when proofreading models are set. Otherwise `omniocr doctor` would exit 3 for a setup that works.
+
+The review UI builds the cloud page reader without an address today, so that reader always goes to OpenRouter. It must
+pass the setting on as `vlm_api_url`. Otherwise someone who set a local address would still send pages out.
 
 **Composition root** (`composition/desktop.py`): `create_ensemble_pipeline` gains `proofread_models`, builds store →
-proofreader → client for each reading, and leaves out the cloud page reader (D9). Only `ENSEMBLE_SCRIPTS` are
+proofreader → client for each reading, and leaves out the cloud page reader (D9). The review UI asks for the store
+alone. Only `ENSEMBLE_SCRIPTS` are
 allowed. Pontian stays out on purpose: a vision model may rewrite dialect into standard Greek (`ARCHITECTURE.md` §1).
 
 **Thin controller** (`cli.py`):
 
 - `--proofread` uses the models from the settings; `--proofread-models A,B` names others. They are two flags because
-  one flag with an optional value would take the file name in `run --proofread book.pdf`. The flag is the opt-in, so
-  `OMNIOCR_ENABLE_VLM` is not needed, as with `--unlimited-ocr-url`. The key comes only from the environment, because
+  one flag with an optional value would take the file name in `run --proofread book.pdf`. The flag is the opt-in, as
+  with `--unlimited-ocr-url`. The key comes only from the environment, because
   a typed key stays in the shell history.
 - `--engine tesseract` and other scripts are refused by the check that already exists for such flags.
 - Before the first page, stderr names the address and the models, and gives the largest possible number of requests.
@@ -267,6 +280,9 @@ allowed. Pontian stays out on purpose: a vision model may rewrite dialect into s
 
 **Presentation model:** logic in `review.py`, where it is tested; the Streamlit script only draws.
 
+- **Opening a book sends nothing for proofreading.** The UI builds the store without a proofreader behind it, so a
+  missing answer is an `Err`, not a request. It shows how many pages have no stored answers and names the command that
+  gets them, `omniocr run … --proofread`. That command says where the pages go before it sends one.
 - `VISION_REASONS`, a frozen set of `vlm_reading` and the `proofread_*` reasons, replaces the comparison in "Accept all
   reversible" (D6).
 - Differing words are marked, using `difflib`. The edit view shows only the first 30 characters of a suggestion, so
@@ -276,7 +292,8 @@ allowed. Pontian stays out on purpose: a vision model may rewrite dialect into s
 - Each page shows its unplaced text, failed readings and a note when the line order looks wrong.
 - **"Accept this page's agreed changes"**, under the page image. By hand there were 1,974 agreed lines, about 30 a
   page. One click each is not realistic, and one click for the whole book would break rule 1. This relaxes the present
-  rule of one line at a time, so it needs the project owner's approval (section 9).
+  rule of one line at a time, so it needs the project owner's approval (section 9). It skips every line the reviewer
+  has edited or accepted: an agreed suggestion replaces the whole line, so it would erase their work.
 
 ## 5. Failure handling
 
@@ -284,16 +301,18 @@ allowed. Pontian stays out on purpose: a vision model may rewrite dialect into s
 |---|---|---|
 | One reading fails | every change is disputed | exit 1, page listed |
 | Both fail | recognized text untouched, no suggestions | exit 1, page listed |
-| Server down | after three failures, no more calls | exit 1, pages listed |
+| Server down | after three failed calls in a row, no more calls | exit 1, pages listed |
 | Run interrupted | received answers are stored | the next run asks only for the rest |
 | Bad configuration | nothing is sent | exit 3 |
 
 ## 6. Privacy and safety
 
-- Page images and text leave the computer. The step is off by default and names the destination first.
+- Page images and text leave the computer. The step is off by default. Only the CLI starts it, and it names the
+  destination first; the review UI reads stored answers.
 - Whether a book may be sent to an outside provider (copyright, private documents) is the user's decision.
-- With `OMNIOCR_VLM_API_URL` set to a server on the same computer, nothing leaves it. Whether a model that fits a
-  laptop is good enough is unknown.
+- With `OMNIOCR_VLM_API_URL` set to a server on the same computer, nothing leaves it, as long as the cloud page reader
+  gets the same address (4.8). `OMNIOCR_UNLIMITED_OCR_URL` is an address of its own. Whether a model that fits a laptop
+  is good enough is unknown.
 - Logs hold page numbers, model names, counts and token use, never text or keys.
 - Text printed on a page can try to instruct the model. The worst result is a wrong suggestion that a person sees.
 
@@ -303,13 +322,15 @@ Written before the code they test. No test uses the network.
 
 | Module | What is tested |
 |---|---|
-| `application/proofreading.py` | every row of the table; swapping the readings changes nothing but their order; accents are not style |
-| `vlm_proofreader.py` | every row of the bad-answer table; code fences; strips cover the page and overlap; numbers map to the right ids; three failures stop the calls |
+| `application/proofreading.py` | every row of the table; a close correction survives a far or "not text" reading; a line both readings doubt is flagged; swapping the readings changes nothing but their order; accents are not style |
+| `vlm_proofreader.py` | every row of the bad-answer table; code fences; strips cover the page and overlap; numbers map to the right ids; three failed calls in a row stop the calls, bad answers do not |
 | `chat_client.py` | existing VLM tests pass unchanged; what is retried and what is not; the key never appears in an error |
 | `proofread_store.py` | the second run makes no call; each part of the key matters, above all the reading number; failures are not stored; a damaged file is absent |
 | `pipeline.py` | no calls when off; a failing or raising proofreader keeps the page |
 | `cli.py` | refused combinations; the notice comes before the first call; JSON keys; exit codes |
-| `review.py` | bulk accept skips every reason in `VISION_REASONS`; marked words |
+| `config.py` | a working setup has no `problems()`, with `enable_vlm` off as well |
+| `review.py` | bulk accept skips every reason in `VISION_REASONS`; the page button skips edited and accepted lines; marked words |
+| `review_ui.py` | a missing stored answer makes no call; the address reaches the cloud page reader |
 | exporters | the exported text is identical with and without proofreading |
 
 The last row is the faithfulness rule as a test. All CI gates in `CONTRIBUTING.md` apply.
@@ -320,10 +341,10 @@ Each step is one pull request and leaves the product working. The first three de
 
 | Step | Content | Done when |
 |---|---|---|
-| 1 | Correct the three fixtures (appendix A) and compute their baselines again | done, 2026-12-26 |
+| 1 | Correct the three fixtures (appendix A) and compute their baselines again | corrected 2026-12-27; **open:** a person compares the words in appendix A with the print |
 | 2 | `ChatClient`, domain types, port, comparison, HTTP proofreader (4.1–4.3, 4.5, 4.6) | tests pass; nothing is wired |
 | 3 | `scripts/check_proofread.py` and the measurement | numbers in `ENGINE_ACCURACY.md`; **go or stop** |
-| 4 | Store, settings, composition, pipeline, CLI, and `VISION_REASONS` in the bulk button (4.4, 4.7, 4.8, D6) | `--proofread` works on a fixture page; a second run makes no calls |
+| 4 | Store, settings, composition, pipeline, CLI, the address for the cloud page reader, and `VISION_REASONS` in the bulk button (4.4, 4.7, 4.8, D6) | `--proofread` works on a fixture page; a second run makes no calls |
 | 5 | The rest of the review UI (4.9), `README`, `ARCHITECTURE.md`, changelog | a CLI run is reviewed in the UI without new calls |
 
 `VISION_REASONS` belongs to step 4 and not to step 5. Otherwise the settings of step 4 would let the bulk button
@@ -369,7 +390,7 @@ Three pages of one book are a small sample. Before offering the feature for gene
 
 ## Appendix A: fixture lines that differed from the print
 
-Line numbers are those of the `.txt` files in `tests/corpus/`. These 18 lines are corrected:
+Line numbers are those of the `.txt` files in `tests/corpus/`. These 19 lines are corrected:
 
 | File | Line | Was | Print |
 |---|---|---|---|
@@ -384,6 +405,7 @@ Line numbers are those of the `.txt` files in `tests/corpus/`. These 18 lines ar
 | | 26 | φανταστοῦμε | φαντασθοῦμε |
 | | 28 | ὁποία | ὁποίαν |
 | | 32 | φαντασθῆ | φανταστῆ |
+| | 47 | ῥύστης | ρύστης |
 | `polytonic-scan-3` | 6 | ἐξωνόταν | ἐζωνόταν |
 | | 13 | Προφήτου | Προφήτη |
 | | 20 | μινιατούρα | μινιατοῦρα |

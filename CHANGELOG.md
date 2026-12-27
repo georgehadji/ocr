@@ -35,7 +35,7 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
   became `ἀκόμη` while `μη` stayed on the next line). The word is cut where the line cuts it.
 - Accepting a suggestion in the review UI now sticks. The line's text box remembered the old text
   and wrote it back on the next redraw, for "Accept", edit mode and "Accept all reversible" alike.
-- 18 lines of the three scan references in `tests/corpus/` now match the printed page. The Tesseract
+- 19 lines of the three scan references in `tests/corpus/` now match the printed page. The Tesseract
   baselines were measured again and are slightly lower (mean CER 0.1081 to 0.1058).
 
 ### Removed

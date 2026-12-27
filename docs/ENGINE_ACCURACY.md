@@ -428,12 +428,14 @@ Limits: 30 lines, one book, one typeface. Both cut-offs (0.15, 0.35) were chosen
 Reading a page took 92–112 s and peaked at 8.3 GB on an 8 GB laptop GPU. The cloud VLM was not
 measured in this role.
 
-## Update, 2026-12-26: 18 lines of the scan references did not match the print
+## Update, 2026-12-26: 19 lines of the scan references did not match the print
 
 Two independent readings of the three pages agreed with each other and not with the reference in
 24 lines. Each was compared with an enlarged crop of the print. In 18 the reference was wrong: a
 modernized or completed word (`πόλης` for the printed `πόλεως`, `δὲν` for `δὲ`), a wrong accent, or
-a wrong letter. Those lines are corrected: 7 on scan-1, 4 on scan-2, 7 on scan-3. Five more, where
+a wrong letter. One more (`ῥύστης` for the printed `ρύστης`) was found on 2026-12-27 by reading the
+whole page: the OCR had missed that line, so it was not in the comparison. These 19 lines are
+corrected: 7 on scan-1, 5 on scan-2, 7 on scan-3. No person has checked them yet. Five more, where
 the print is damaged or shows no accent, are unchanged and listed in appendix A of
 [PROOFREAD_PLAN.md](PROOFREAD_PLAN.md). The last differed only in the character used for a numeral
 sign.
