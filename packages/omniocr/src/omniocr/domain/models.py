@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from enum import Enum, StrEnum
 from typing import Tuple
 
+from omniocr.domain.proofreading import ProofreadReport
+
 
 @dataclass(frozen=True, slots=True)
 class BBox:
@@ -391,6 +393,8 @@ class DocumentPage:
     # A vision model's reading of a page the engines got nothing from. Nothing
     # corroborates it, so it is for the reviewer only and no exporter writes it.
     unverified_text: str = ""
+    # None means nobody proofread the page, not that it was found correct.
+    proofread: ProofreadReport | None = None
 
 
 @dataclass(frozen=True, slots=True)

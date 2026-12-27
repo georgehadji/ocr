@@ -26,6 +26,9 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ### Fixed
 
+- An `OMNIOCR_VLM_API_KEY` that ends in a line break now works. Before, every call failed, and the error
+  text contained the key. A key that cannot be sent at all is refused before the first call, without
+  showing it.
 - The server and cloud editions no longer send page images to a vision model. With
   `OMNIOCR_ENABLE_VLM` on they sent pages to the model behind `OMNIOCR_UNLIMITED_OCR_URL` or
   `OMNIOCR_VLM_API_KEY` and discarded its answers, since their API returns only the exported text.
