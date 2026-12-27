@@ -1,7 +1,9 @@
 # `--proofread`: every line checked twice against the print
 
 **Status:** 2026-12-27. The building blocks of step 2 are written and nothing uses them yet; `--proofread` does not exist.
-The fixtures are corrected but not yet checked by a person (step 1).
+Step 3 is measured ([ENGINE_ACCURACY.md](ENGINE_ACCURACY.md)) and the result is **go**: Claude Opus 5.6 with Gemini 4 Neon
+made at most 1 wrong change in 104 and left 79 of 427 errors. Opus reading twice left 38 and made at most 2 wrong changes
+in 117; whether it passes too depends on two damaged letters that a person must judge. The fixtures are corrected but not yet checked by a person (step 1).
 **Governing rules:** CLAUDE.md rule 1 (faithfulness), rule 4 (no engine calls in the UI), rule 7
 (strict typing); [ARCHITECTURE.md](ARCHITECTURE.md) §1.
 **Related:** [ENGINE_ACCURACY.md](ENGINE_ACCURACY.md) (measurements),
@@ -352,7 +354,7 @@ Each step is one pull request and leaves the product working. The first three de
 |---|---|---|
 | 1 | Correct the three fixtures (appendix A) and compute their baselines again | corrected 2026-12-27; **open:** a person compares the words in appendix A with the print |
 | 2 | `ChatClient`, domain types, port, comparison, HTTP proofreader (4.1–4.3, 4.5, 4.6) | done 2026-12-27: tests pass; nothing is wired |
-| 3 | `scripts/check_proofread.py` and the measurement | numbers in `ENGINE_ACCURACY.md`; **go or stop** |
+| 3 | `scripts/check_proofread.py` and the measurement | done 2026-12-27: **go** |
 | 4 | Store, settings, composition, pipeline, CLI, the address for the cloud page reader, and `VISION_REASONS` in the bulk button (4.4, 4.7, 4.8, D6) | `--proofread` works on a fixture page; a second run makes no calls |
 | 5 | The rest of the review UI (4.9), `README`, `ARCHITECTURE.md`, changelog | a CLI run is reviewed in the UI without new calls |
 
@@ -370,6 +372,12 @@ different models, and one strong model reading twice. For each it reports:
 3. Planted errors found: letters and accents replaced in correct lines. A model that trusts the text it is given
    misses them.
 4. Disputed lines, tokens and seconds per page. Cost follows from the tokens and that day's price.
+
+The errors are planted in every second line the OCR read correctly, 11 lines on the three pages, and those lines are
+left out of numbers 1 and 2. That is few: a model that misses several is suspect, but finding all 11 proves little.
+Lines the OCR missed are not counted, and typing style is not an error. A page with a failed reading is not scored. Tried
+with a fake model on this computer that answers from the references, the errors fell from 427 characters to 13. The rest
+is in corrections too far from the OCR line to be offered. A fake that finds nothing leaves all 427.
 
 Continue only if one setup makes at most 1 wrong change in about 120 agreed ones, and leaves less than half of the
 OCR's errors. Otherwise stop; the corrected fixtures and the `ChatClient` split are still worth having.
