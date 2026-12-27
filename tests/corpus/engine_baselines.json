@@ -25,20 +25,20 @@
   },
   "polytonic-scan-1": {
     "tesseract": {
-      "cer": 0.0761,
-      "wer": 0.32
+      "cer": 0.0735,
+      "wer": 0.3116
     }
   },
   "polytonic-scan-2": {
     "tesseract": {
-      "cer": 0.1653,
-      "wer": 0.4062
+      "cer": 0.1628,
+      "wer": 0.404
     }
   },
   "polytonic-scan-3": {
     "tesseract": {
-      "cer": 0.0828,
-      "wer": 0.3264
+      "cer": 0.0812,
+      "wer": 0.3182
     }
   }
 }

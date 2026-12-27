@@ -47,7 +47,7 @@
       "licence": "© rights holder, used by permission of the rights holder",
       "transcribed_by": "AI-drafted, reviewed and approved by the repository owner",
       "typeface": "20c polytonic serif",
-      "note": "Body prose. First scan-tier fixture in the corpus — the accuracy gates may compute baselines from this tier, unlike the Arial renders above."
+      "note": "Body prose. First scan-tier fixture in the corpus — the accuracy gates may compute baselines from this tier, unlike the Arial renders above. Seven lines corrected against the print on 2026-12-26 (AI-read from enlarged crops, not yet checked by a person)."
     },
     "polytonic-scan-2": {
       "tier": "scan",
@@ -56,7 +56,7 @@
       "licence": "© rights holder, used by permission of the rights holder",
       "transcribed_by": "AI-drafted, reviewed and approved by the repository owner",
       "typeface": "20c polytonic serif",
-      "note": "Prose plus a two-column hymn quotation, transcribed left column fully then right, per TRANSCRIBE.md. Retains the original's bracketed verse-continuation marker rather than normalising it."
+      "note": "Prose plus a two-column hymn quotation, transcribed left column fully then right, per TRANSCRIBE.md. Retains the original's bracketed verse-continuation marker rather than normalising it. Five lines corrected against the print on 2026-12-26 and 2026-12-27 (AI-read from enlarged crops, not yet checked by a person)."
     },
     "polytonic-scan-3": {
       "tier": "scan",
@@ -65,7 +65,7 @@
       "licence": "© rights holder, used by permission of the rights holder",
       "transcribed_by": "AI-drafted, reviewed and approved by the repository owner",
       "typeface": "20c polytonic serif",
-      "note": "Body prose, architectural description."
+      "note": "Body prose, architectural description. Seven lines corrected against the print on 2026-12-26 (AI-read from enlarged crops, not yet checked by a person)."
     }
   }
 }
