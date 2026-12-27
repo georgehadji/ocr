@@ -16,6 +16,7 @@ import hashlib
 import html
 import io
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -23,6 +24,13 @@ import streamlit as st
 from PIL import Image
 
 from omniocr.application.metrics import character_error_rate
+from omniocr.application.proofreading import (
+    PROOFREAD_AGREED,
+    PROOFREAD_DISPUTED,
+    PROOFREAD_DIVERGENT,
+    PROOFREAD_NOT_TEXT,
+    PROOFREAD_REASONS,
+)
 from omniocr.composition import create_ensemble_pipeline
 from omniocr.domain.models import (
     DocumentPage,
@@ -39,16 +47,21 @@ from omniocr.infrastructure.logging import configure_logging
 from omniocr.infrastructure.review import (
     VISION_REASONS,
     ReviewLine,
+    ReviewPage,
     ReviewPhase,
     UndoLog,
+    agreed_changes,
     build_review_document,
+    changed_words_html,
     group_suggestions_by_reason,
     line_view_html,
     page_images,
+    pages_without_answers,
     pending_commit,
     persist_reviewed_lines,
     read_session,
     review_phase,
+    scaled_box,
 )
 
 # Initialize structured logging for the edition.
@@ -305,27 +318,92 @@ def _accept(line: ReviewLine, text: str) -> None:
     _forget_widgets(line.line_id)
 
 
-def _render_suggestions(line: ReviewLine, display: str, *, edit_mode: bool) -> None:
-    """Accept buttons for reversible suggestions; flag-only ones are text."""
+# What a flag of the proofreader asks the reviewer to do.
+_FLAG_NOTES = {
+    PROOFREAD_DISPUTED: "a reading doubts this line. Check it against the print",
+    PROOFREAD_DIVERGENT: "a reading is far from this line. See the text without a place",
+    PROOFREAD_NOT_TEXT: "both readings see no text here. Empty the line if they are right",
+}
+
+
+def _page_image(page: ReviewPage) -> Image.Image:
+    """The decoded page image, from a small cache."""
+    cached: dict[int, Image.Image] = st.session_state.decoded_images
+    image = cached.get(page.number)
+    if image is None:
+        image = Image.open(io.BytesIO(page.image_bytes)).convert("RGB")
+        cached[page.number] = image
+        if len(cached) > 20:
+            # The oldest entry: never the page just added.
+            del cached[next(iter(cached))]
+    return image
+
+
+def _render_print(page: ReviewPage, line: ReviewLine) -> None:
+    """The line as printed, for a line the readings do not settle."""
+    if not page.image_bytes:
+        return
+    image = _page_image(page)
+    left, top, right, bottom = scaled_box(page, line.bbox, image.width, line.bbox.h // 3)
+    if left < right and top < bottom:
+        st.image(image.crop((left, top, right, bottom)))
+
+
+def _render_suggestions(
+    line: ReviewLine, display: str, prefix: str, reasons: Callable[[str], bool]
+) -> None:
+    """What each suggestion would change, with an accept button; flags are text."""
     for index, s in enumerate(line.suggestions):
-        if edit_mode:
-            if not s.reversible:
-                st.caption(f"⚑ {s.reason}: {s.source_text[:30]}")
-            elif st.button(
-                f"💡 {s.reason}: {s.suggestion_text[:30]}", key=f"ems_{line.line_id}_{index}"
-            ):
-                _accept(line, apply_suggestions(display, [s]))
-                st.rerun()
-        elif s.reversible:
-            st.write(f"**{s.reason}**: {s.suggestion_text}")
-            if st.button("Accept", key=f"a_{line.line_id}_{index}"):
-                _accept(line, apply_suggestions(display, [s]))
-                st.rerun()
-        else:
-            st.write(f"**{s.reason}**: flag only ({s.source_text[:30]})")
+        if not reasons(s.reason):
+            continue
+        if not s.reversible:
+            note = _FLAG_NOTES.get(s.reason, f"flag only ({s.source_text[:30]})")
+            st.write(f"⚑ **{s.reason}**: {note}")
+            continue
+        proposed = apply_suggestions(display, [s])
+        if proposed == display:
+            continue  # accepted already, or its words are gone
+        st.markdown(
+            f"💡 <b>{html.escape(s.reason)}</b>: {changed_words_html(display, proposed)}",
+            unsafe_allow_html=True,
+        )
+        if st.button("Accept", key=f"{prefix}_{line.line_id}_{index}"):
+            _accept(line, proposed)
+            st.rerun()
 
 
-def _render_line_edit(line: ReviewLine, display: str) -> None:
+def _render_vision_suggestions(
+    page: ReviewPage, line: ReviewLine, display: str, prefix: str
+) -> None:
+    """Readings of the print, with the print itself where they do not agree."""
+    if any(s.reason in PROOFREAD_REASONS - {PROOFREAD_AGREED} for s in line.suggestions):
+        _render_print(page, line)
+    _render_suggestions(line, display, prefix, lambda reason: reason in VISION_REASONS)
+
+
+def _render_proofread_report(page: ReviewPage) -> None:
+    """What the readings say about the page as a whole."""
+    report = page.proofread
+    if report is None:
+        return
+    for error in report.errors:
+        st.warning(f"Not fully proofread: {error}")
+    if report.order_doubtful:
+        st.warning("A reading says that the lines of this page are in the wrong order.")
+    if report.unplaced:
+        number = {line.line_id: index for index, line in enumerate(page.lines, start=1)}
+        with st.expander(f"📌 Text without a place ({len(report.unplaced)})", expanded=True):
+            st.caption(
+                "A reading saw this text in the print, but it is not in the lines below or is "
+                "far from its line. Check it against the image. It is never exported."
+            )
+            for item in report.unplaced:
+                position = number.get(item.line_id)
+                where = f"at or after line {position}" if position else "before line 1"
+                st.text(f"{where}: {item.text}")
+
+
+def _render_line_edit(page: ReviewPage, line: ReviewLine, display: str) -> None:
     """Edit mode: the text box is the line; no read-only block is drawn."""
     new_text = st.text_input(
         f"{line.line_id} ({line.confidence:.0f}%)",
@@ -336,16 +414,22 @@ def _render_line_edit(line: ReviewLine, display: str) -> None:
     if new_text != display:
         _commit_edit(line, new_text)
         st.rerun()
-    _render_suggestions(line, display, edit_mode=True)
+    _render_vision_suggestions(page, line, display, "ems")
+    _render_suggestions(line, display, "ems", lambda reason: reason not in VISION_REASONS)
     st.caption(f"{line.confidence:.0f}% · {line.script} · {line.region_type}")
 
 
-def _render_line_view(line: ReviewLine, display: str) -> None:
-    """View mode: the read-only block, with the editor in an expander."""
+def _render_line_view(page: ReviewPage, line: ReviewLine, display: str) -> None:
+    """View mode: the read-only block, with the editor in an expander.
+
+    Readings of the print stay outside it: the button that accepts a page's
+    agreed changes is only honest when the reviewer can see them.
+    """
     st.markdown(
         line_view_html(display, line.confidence, display != line.text),
         unsafe_allow_html=True,
     )
+    _render_vision_suggestions(page, line, display, "a")
     with st.expander("✏️ Edit / suggestions"):
         new_text = st.text_area(
             "Line", display, key=f"ta_{line.line_id}", label_visibility="collapsed"
@@ -354,7 +438,7 @@ def _render_line_view(line: ReviewLine, display: str) -> None:
             _commit_edit(line, new_text)
             st.rerun()
 
-        _render_suggestions(line, display, edit_mode=False)
+        _render_suggestions(line, display, "a", lambda reason: reason not in VISION_REASONS)
 
         with st.popover("⌨ Insert polytonic"):
             selected = st.selectbox(
@@ -483,13 +567,18 @@ if uploaded_file is not None and phase is ReviewPhase.OCR_RUNNING:
                     vlm_api_key=vlm_key,
                     vlm_api_url=cfg.vlm_api_url,
                     unlimited_ocr_url=cfg.unlimited_ocr_url if cfg.enable_vlm else None,
+                    # Opening a book never sends it to the proofreading models.
+                    proofread_models=cfg.proofread_models,
+                    proofread_from_store=True,
                 )
             except ImportError as exc:
                 _fail_ocr(
                     f"Missing dependency: {exc}. Install: pip install -e '.[pdf,kraken,opencv]'"
                 )
 
-            if cfg.enable_vlm and (cfg.vlm_api_key or cfg.unlimited_ocr_url):
+            # With proofreading models set, the cloud page reader is left out.
+            cloud = vlm_key is not None and not cfg.proofread_models
+            if cloud or (cfg.enable_vlm and cfg.unlimited_ocr_url):
                 # Never any part of the key: a screenshot of the sidebar is shared.
                 st.sidebar.info("VLM enabled")
             ctx = TenantContext("desktop", "reviewer", "desktop")
@@ -538,6 +627,15 @@ if st.session_state.review_document is not None:
     failed_pages = sum(1 for p in doc.pages if p.failures)
     if failed_pages:
         st.sidebar.caption(f"⚠️ {failed_pages} failed")
+
+    unread = pages_without_answers(doc)
+    if unread:
+        st.sidebar.warning(
+            f"Pages without a complete stored proofreading: {len(unread)}. This command gets "
+            "it. It sends those pages to the models in OMNIOCR_PROOFREAD_MODELS and says "
+            "where before it starts:"
+        )
+        st.sidebar.code(f'omniocr run "{file_name}" --proofread', language=None)
 
     col1, col2, col3 = st.sidebar.columns([3, 1, 1])
     with col1:
@@ -882,32 +980,17 @@ if st.session_state.review_document is not None:
             st.session_state.show_bbox = show_bbox
 
             if page.image_bytes:
-                page_num = page.number
-                cached = st.session_state.decoded_images
-                if page_num not in cached:
-                    cached[page_num] = Image.open(io.BytesIO(page.image_bytes)).convert("RGB")
-                    # Keep cache bounded — evict oldest when > 20 entries.
-                    if len(cached) > 20:
-                        oldest = min(cached.keys())
-                        del cached[oldest]
-                img = cached[page_num].copy()
+                img = _page_image(page).copy()
                 if show_bbox:
                     from PIL import ImageDraw
 
                     draw = ImageDraw.Draw(img)
                     colors = ["#ff4444", "#44aaff", "#44ff44", "#ffaa00", "#ff44ff", "#44ffff"]
-                    # Boxes are in the pipeline's pixel space (PDFs are read at
-                    # 300 dpi); the pane image is smaller, so scale to it.
-                    scale = img.width / page.width if page.width else 1.0
                     for idx, line in enumerate(page.lines):
-                        b = line.bbox
+                        box = scaled_box(page, line.bbox, img.width)
                         color = colors[idx % len(colors)]
-                        draw.rectangle(
-                            [b.x * scale, b.y * scale, b.right * scale, b.bottom * scale],
-                            outline=color,
-                            width=3,
-                        )
-                        draw.text((b.x * scale + 2, b.y * scale + 2), str(idx + 1), fill=color)
+                        draw.rectangle(box, outline=color, width=3)
+                        draw.text((box[0] + 2, box[1] + 2), str(idx + 1), fill=color)
                 st.image(img, use_container_width=True)
             else:
                 st.info("Page image — install PyMuPDF: pip install -e '.[pdf]'")
@@ -923,13 +1006,27 @@ if st.session_state.review_document is not None:
                         "text. Check it against the image. It is never exported."
                     )
                     st.text(page.unverified_text)
+            _render_proofread_report(page)
 
             for line in page.lines:
                 display = _final_text(line)
                 if edit_mode:
-                    _render_line_edit(line, display)
+                    _render_line_edit(page, line, display)
                 else:
-                    _render_line_view(line, display)
+                    _render_line_view(page, line, display)
+
+            # Drawn after the lines: a line typed just before the click is
+            # recorded by then, and an edited line is skipped.
+            agreed = agreed_changes(
+                page, {**st.session_state.edited_lines, **st.session_state.ground_truth_lines}
+            )
+            if agreed:
+                with image_col:
+                    st.caption("Look through the marked changes first. Edited lines are skipped.")
+                    if st.button(f"Accept this page's agreed changes ({len(agreed)})"):
+                        for line, text in agreed:
+                            _accept(line, text)
+                        st.rerun()
 
             # Engine comparison
             has_blocks = any(len(line_.blocks) > 0 for p in doc.pages for line_ in p.lines)

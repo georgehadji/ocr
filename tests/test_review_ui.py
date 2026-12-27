@@ -14,9 +14,9 @@ import pytest
 
 pytest.importorskip("streamlit")
 
+from PIL import Image  # noqa: E402
 from streamlit.delta_generator import DeltaGenerator  # noqa: E402
 from streamlit.testing.v1 import AppTest  # noqa: E402
-
 
 from omniocr import composition  # noqa: E402
 from omniocr.application.arbitration import VLM_READING  # noqa: E402
@@ -34,6 +34,7 @@ from omniocr.domain.models import (  # noqa: E402
     Script,
     Suggestion,
 )
+from omniocr.domain.proofreading import LineText, ProofreadReport  # noqa: E402
 from omniocr.infrastructure.review import build_review_document  # noqa: E402
 
 _UI = Path(__file__).resolve().parent.parent / "editions" / "desktop" / "review_ui.py"
@@ -48,6 +49,8 @@ def _app(
     edited: str | None = None,
     suggestions: tuple[Suggestion, ...] = (),
     unverified_text: str = "",
+    proofread: ProofreadReport | None = None,
+    image: bytes = b"",
 ) -> AppTest:
     """Run the script once. State must be seeded here: AppTest drops it after a run."""
     page = DocumentPage(
@@ -67,10 +70,11 @@ def _app(
         ),
         suggestions=suggestions,
         unverified_text=unverified_text,
+        proofread=proofread,
     )
     app = AppTest.from_file(str(_UI), default_timeout=60)
     app.session_state["review_document"] = build_review_document(
-        DocumentStructure(pages=(page,)), [b""]
+        DocumentStructure(pages=(page,)), [image]
     )
     app.session_state["file_name"] = "book.pdf"
     app.session_state["edit_mode"] = edit_mode
@@ -193,10 +197,14 @@ def test_the_cloud_page_reader_gets_the_address_from_the_settings(
     monkeypatch.setenv("OMNIOCR_ENABLE_VLM", "true")
     monkeypatch.setenv("OMNIOCR_VLM_API_KEY", "k")
     monkeypatch.setenv("OMNIOCR_VLM_API_URL", "http://localhost:1/v1")
+    monkeypatch.setenv("OMNIOCR_PROOFREAD_MODELS", "a,b")
 
     AppTest.from_file(str(_UI), default_timeout=60).run()
 
     assert (built["vlm_api_key"], built["vlm_api_url"]) == ("k", "http://localhost:1/v1")
+    # Opening a book reads stored answers and never asks for new ones.
+    assert built["proofread_models"] == ("a", "b")
+    assert built["proofread_from_store"] is True
 
 
 @pytest.mark.parametrize("reason", [VLM_READING, PROOFREAD_AGREED, PROOFREAD_DISPUTED])
@@ -336,3 +344,77 @@ def test_committing_twice_appends_the_line_once(
     _click(app, commit)
     with sqlite3.connect(tmp_path / ".omniocr" / "corrections.db") as conn:
         assert conn.execute("SELECT COUNT(*) FROM corrections").fetchone() == (2,)
+
+
+_AGREED = Suggestion(_LINE_ID, "καὶ τὸν λόγον", "καὶ τὴν λόγον", PROOFREAD_AGREED)
+_PAGE_BUTTON = "Accept this page's agreed changes (1)"
+
+
+def test_the_page_button_accepts_what_both_readings_agree_on() -> None:
+    app = _app(edit_mode=False, text="καὶ τὸν λόγον", suggestions=(_AGREED,))
+    assert any("<ins" in block.value and "τὴν" in block.value for block in app.markdown)
+
+    next(b for b in app.button if b.label == _PAGE_BUTTON).click().run()
+
+    assert not app.exception
+    assert app.session_state["ground_truth_lines"] == {_LINE_ID: "καὶ τὴν λόγον"}
+    assert _PAGE_BUTTON not in [b.label for b in app.button]
+
+
+@pytest.mark.parametrize("edit_mode", [False, True])
+def test_the_page_button_never_overwrites_what_was_just_typed(edit_mode: bool) -> None:
+    app = _app(edit_mode=edit_mode, text="καὶ τὸν λόγον", suggestions=(_AGREED,))
+    if edit_mode:
+        app.text_input(key=f"em_{_LINE_ID}").set_value("δικό μου")
+    else:
+        app.text_area(key=f"ta_{_LINE_ID}").set_value("δικό μου")
+    # The text and the click arrive in the same run.
+    next(b for b in app.button if b.label == _PAGE_BUTTON).click().run()
+
+    assert app.session_state["edited_lines"] == {_LINE_ID: "δικό μου"}
+    assert app.session_state["ground_truth_lines"] == {}
+
+
+def test_a_page_shows_what_its_readings_could_not_place() -> None:
+    buffer = io.BytesIO()
+    Image.new("RGB", (300, 400), "white").save(buffer, format="PNG")
+    report = ProofreadReport(
+        errors=("m, reading 2: no stored answer",),
+        unplaced=(LineText("", "<b>ΤΙΤΛΟΣ</b>"), LineText(_LINE_ID, "λεζάντα")),
+        order_doubtful=True,
+    )
+    disputed = Suggestion(_LINE_ID, "καὶ τὸν λόγον", "καὶ τὴν λόγον", PROOFREAD_DISPUTED)
+    app = _app(
+        edit_mode=False,
+        text="καὶ τὸν λόγον",
+        suggestions=(disputed,),
+        proofread=report,
+        image=buffer.getvalue(),
+    )
+
+    assert not app.exception
+    warnings = " ".join(block.value for block in app.warning)
+    assert "no stored answer" in warnings and "wrong order" in warnings
+    assert "omniocr run" in app.sidebar.code[0].value
+    assert [t.value for t in app.text] == [
+        "before line 1: <b>ΤΙΤΛΟΣ</b>",
+        "at or after line 1: λεζάντα",
+    ]
+    # The page, and the disputed line as printed.
+    assert len(app.get("image")) == 2
+    assert _PAGE_BUTTON not in [b.label for b in app.button]
+
+
+def test_going_back_past_the_image_cache_does_not_fail() -> None:
+    """The cache dropped its lowest page, which can be the one just opened."""
+    buffer = io.BytesIO()
+    Image.new("RGB", (30, 40), "white").save(buffer, format="PNG")
+    app = _app(edit_mode=False)
+    app.session_state["review_document"] = build_review_document(
+        DocumentStructure(pages=(DocumentPage(number=1, width=30, height=40),)),
+        [buffer.getvalue()],
+    )
+    app.session_state["decoded_images"] = {n: Image.new("RGB", (1, 1)) for n in range(5, 25)}
+    app.run()
+    assert not app.exception
+    assert len(app.session_state["decoded_images"]) == 20

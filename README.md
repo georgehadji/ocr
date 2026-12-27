@@ -180,6 +180,31 @@ torch for it) and pass the URL:
 omniocr run book.pdf --engine ensemble --unlimited-ocr-url http://localhost:30000/v1
 ```
 
+### Optional: proofread every line with two vision models
+
+`--proofread` has two models compare every recognized line with the print. It works for
+`polytonic`, `ancient` and `byzantine`, never for Pontian, because a model may rewrite the dialect
+as standard Greek. Corrections are suggestions; the exported text does not change.
+
+**The page images and the text are sent to OpenRouter**, or to the server in `OMNIOCR_VLM_API_URL`,
+and a paid provider bills them. The command prints the address, the models and the largest number
+of requests before it sends anything. Set the key in `OMNIOCR_VLM_API_KEY`; a server of your own
+that asks for no key needs none.
+
+```bash
+export OMNIOCR_PROOFREAD_MODELS=first/model,second/model   # or the same model twice
+omniocr run book.pdf --proofread --out book.docx
+streamlit run editions/desktop/review_ui.py                # open the same file
+```
+
+The answers are stored in `~/.omniocr/proofread`, so a second run sends nothing. They contain text
+of the book. The review UI needs the same `OMNIOCR_PROOFREAD_MODELS` and `OMNIOCR_VLM_API_URL` to
+find them, and never asks a proofreading model itself. It marks the changed words, shows the print
+for lines the readings do not settle, and has a button that accepts the changes both readings agree
+on for one page. Look through those first: on nine pages of four books, at most 2 of 242 agreed changes
+were wrong ([measurement](docs/ENGINE_ACCURACY.md)). One of them replaced a spelling the book prints
+with the standard one, a mistake that is easy to miss.
+
 It reads polytonic, ancient and Byzantine pages; the CLI rejects the flag for any other
 `--script` or for `--engine tesseract`. Expect minutes per page on a laptop GPU;
 if the server fails or times out (600 s), it is skipped for one timeout's length rather than

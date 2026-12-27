@@ -158,6 +158,11 @@ def test_a_server_of_ones_own_needs_no_key() -> None:
     assert pipeline._proofreader is not None
 
 
+def test_stored_answers_need_no_key() -> None:
+    pipeline = _build(proofread_models=("a", "b"), proofread_from_store=True)
+    assert pipeline._proofreader is not None
+
+
 def test_no_vision_suggestion_can_be_accepted_in_bulk() -> None:
     assert VISION_REASONS == PROOFREAD_REASONS | {VLM_READING}
 

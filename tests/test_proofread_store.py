@@ -141,3 +141,18 @@ def test_an_answer_that_cannot_be_stored_is_still_used(
 
     assert isinstance(_reader(tmp_path).read(PAGE, _lines(), CONTEXT), Ok)
     assert not list(tmp_path.iterdir())
+
+
+def test_the_store_alone_never_asks(sent: list[str], tmp_path: Path) -> None:
+    def stored_only() -> StoredProofreader:
+        # Another key, as in a review UI that has none.
+        client = ChatClient("http://localhost/v1", "EMPTY", "m")
+        return StoredProofreader(VLMProofreader(client, reading=1), tmp_path, ask=False)
+
+    missing = stored_only().read(PAGE, _lines(), CONTEXT)
+    assert isinstance(missing, Err) and "no stored answer" in str(missing.error)
+    assert sent == []
+
+    answer = _reader(tmp_path).read(PAGE, _lines(), CONTEXT)
+    assert stored_only().read(PAGE, _lines(), CONTEXT) == answer
+    assert sent == ["m"]

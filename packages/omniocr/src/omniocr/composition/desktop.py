@@ -185,7 +185,7 @@ def create_tesseract_pipeline(
 
 
 def _create_proofreader(
-    models: Sequence[str], api_key: str | None, api_url: str | None, script: Script
+    models: Sequence[str], api_key: str | None, api_url: str | None, script: Script, *, ask: bool
 ) -> Proofreader:
     """Two stored readings of every page; ``ValueError`` when they cannot work."""
     if len(models) != 2:
@@ -193,7 +193,7 @@ def _create_proofreader(
     if script not in ENSEMBLE_SCRIPTS:
         # Pontian above all: a vision model may rewrite the dialect as standard Greek.
         raise ValueError(f"proofreading is not offered for the script {script.value!r}")
-    if not api_key and not api_url:
+    if ask and not api_key and not api_url:
         raise ValueError(
             "proofreading needs OMNIOCR_VLM_API_KEY, or OMNIOCR_VLM_API_URL for a server "
             "that asks for no key"
@@ -209,8 +209,8 @@ def _create_proofreader(
         )
 
     return Proofreader(
-        StoredProofreader(VLMProofreader(client(models[0]), reading=1), PROOFREAD_DIR),
-        StoredProofreader(VLMProofreader(client(models[1]), reading=2), PROOFREAD_DIR),
+        StoredProofreader(VLMProofreader(client(models[0]), reading=1), PROOFREAD_DIR, ask=ask),
+        StoredProofreader(VLMProofreader(client(models[1]), reading=2), PROOFREAD_DIR, ask=ask),
     )
 
 
@@ -232,6 +232,7 @@ def create_ensemble_pipeline(
     text_layer: bool = True,
     event_bus: IEventBus | None = None,
     proofread_models: Sequence[str] = (),
+    proofread_from_store: bool = False,
 ) -> PipelineOrchestrator:
     """Build a CPU ensemble with script rules injected at the composition root.
 
@@ -267,9 +268,13 @@ def create_ensemble_pipeline(
     print (``application/proofreading.py``), at ``vlm_api_url`` with
     ``vlm_api_key``. The cloud VLM is then left out as a page reader:
     proofreading covers its pages, and they would be billed three times.
+    With ``proofread_from_store`` only answers of earlier runs are used: nothing
+    is sent, and no key is needed.
     """
     proofreader = (
-        _create_proofreader(proofread_models, vlm_api_key, vlm_api_url, script)
+        _create_proofreader(
+            proofread_models, vlm_api_key, vlm_api_url, script, ask=not proofread_from_store
+        )
         if proofread_models
         else None
     )

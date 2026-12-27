@@ -21,7 +21,10 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
   files contain text of the book.
 - `--json` gains a `proofread` object. A page with a failed reading gives exit code 1; the output is
   still written.
-- The review UI does not show these suggestions yet.
+- The review UI shows the stored answers and never asks for new ones. It marks the changed words, shows
+  the print for disputed lines, lists text without a place, and names the command for pages without
+  answers. A button accepts the changes both readings agree on, for one page at a time; it skips every
+  line the reviewer edited or accepted.
 
 ### Changed — a vision model checks doubtful lines instead of voting
 
@@ -41,6 +44,8 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ### Fixed
 
+- The review UI no longer fails on going back to an early page after more than 20 pages were opened. Its
+  image cache could drop the page it had just loaded.
 - An `OMNIOCR_VLM_API_KEY` that ends in a line break now works. Before, every call failed, and the error
   text contained the key. A key that cannot be sent at all is refused before the first call, without
   showing it.

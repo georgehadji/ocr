@@ -478,6 +478,34 @@ together therefore made at most 1 wrong change in 104, whichever way that letter
 Limits: three pages of one book. The crops were judged by Claude, not by a person, and the references had been
 corrected after readings by Claude, so they are not independent of the first setup, and only partly of the second.
 
+### Six pages of three other books
+
+Measured on 2026-12-27 with `anthropic/claude-opus-5.6` + `google/gemini-4-neon`, on pages whose transcription two
+people had checked on Greek Wikisource, independently of this project. Number after the title: page of the scan, then
+the revision of the transcription.
+
+| Book | Pages | Agreed changes | Not as the transcription | Errors before → after | Disputed lines |
+|---|---|---|---|---|---|
+| Καρκαβίτσας, *Λόγια της πλώρης* (1924) | 60 (113756), 150 (114762) | 40 | 4 | 176 → 80 | 10 |
+| Φλέγελ, *Η Α. Θ. Παναγιότης ο Άνθιμος ο Ζ. εν Καλύμνω* | 20 (96514), 30 (96525) | 56 | 2 | 364 → 51 | 8 |
+| *Apollonii Rhodii Argonautica* (1900) | 30 (155162), 70 (155596) | 42 | 0 | 105 → 32 | 20 |
+| All | 6 | 138 | 6 | 645 → 163 | 38 |
+
+Both readings restored 13 of 15 planted errors, and at least one restored all 15. In 35 of the 38 disputed lines one
+of the readings was right; in 5 of the 38 the OCR was right already. The run cost $2.07, about $0.35 a page.
+
+The 6 differing changes were compared with enlarged crops. In 5 the change shows what is printed and the transcription
+does not: three accents (`νιᾶτα`, `τῆς`, `στεριές`) and two misprints of the book that the transcription corrected. One change
+is wrong: the book prints `φυτέψη`, and both models offered `φυτέψῃ`, which is the correct spelling but not the printed
+one. So 1 agreed change in 138 was wrong. **Two readings that agree can still correct the author**, which is why a
+person has to look at the changes before accepting them.
+
+Limits: only changes that differ from the transcription were compared with the print, so an error that the models and
+the transcribers share would be missed. Spaces, quotation marks, apostrophes and dashes were not compared, because
+Wikisource does not keep their printed form. A line counts as right when it occurs anywhere in the transcription of its
+page, which has no printed line breaks. The crops were judged by Claude, not by a person. The pages and the scoring
+script are not in the repository.
+
 ## Reproducing
 
 Kraken runs at roughly 60–90 s per page per model on CPU, so all three models

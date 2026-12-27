@@ -128,6 +128,7 @@ the accuracy driver; Tesseract is the fast baseline and searchable-PDF box sourc
    its reading of that line becomes a suggestion, or a flag when it is far from every engine's.
    With `--proofread`, two readings by vision models compare every line with the page image after
    step 7 (`application/proofreading.py`); this replaces the cloud model of this step.
+   Only the CLI asks for the readings. It stores them, and the review UI reads the stored ones.
 7. **Post-correct** — see §5. Faithful = suggest-only.
 8. **Human review** — corrections stored as ground truth (ALTO/PAGE) — also v2 training fuel.
 9. **Export** — see §6.

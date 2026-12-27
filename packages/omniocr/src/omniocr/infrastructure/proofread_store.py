@@ -18,7 +18,7 @@ from uuid import uuid4
 from omniocr.domain.errors import EngineError
 from omniocr.domain.models import OCRLine, TenantContext
 from omniocr.domain.proofreading import PageReading
-from omniocr.domain.result import Ok, Result
+from omniocr.domain.result import Err, Ok, Result
 from omniocr.infrastructure.vlm_proofreader import VLMProofreader, parse_reading
 from omniocr.ports.interfaces import IProofreader, RawPage
 
@@ -31,12 +31,14 @@ class StoredProofreader(IProofreader):
     """Answers from ``directory`` when it can, and asks ``reader`` when it cannot.
 
     Only good answers are stored: a failed page is asked for again next time.
+    With ``ask`` off, a missing answer is an ``Err`` and nothing is ever sent.
     """
 
-    def __init__(self, reader: VLMProofreader, directory: Path) -> None:
+    def __init__(self, reader: VLMProofreader, directory: Path, *, ask: bool = True) -> None:
         self.name = reader.name
         self._reader = reader
         self._directory = directory
+        self._ask = ask
 
     def read(
         self, page: RawPage, lines: Sequence[OCRLine], context: TenantContext
@@ -45,6 +47,8 @@ class StoredProofreader(IProofreader):
         stored = _load(path, lines)
         if stored is not None:
             return Ok(stored)
+        if not self._ask:
+            return Err(EngineError("no stored answer"))
         answer = self._reader.read(page, lines, context)
         if isinstance(answer, Ok):
             _save(path, answer.value, lines)
