@@ -8,6 +8,21 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ## [Unreleased]
 
+### Added — `omniocr run --proofread`
+
+- Two vision models, or one reading twice, compare every line with the print. Corrections both make are
+  suggestions marked `proofread_agreed`; the rest is `proofread_disputed`. **The exported text never
+  changes.** Off by default. Only for `polytonic`, `ancient` and `byzantine`.
+- Page images and text go to OpenRouter, or to `OMNIOCR_VLM_API_URL`. The command names the address, the
+  models and the largest possible number of requests before it sends anything.
+- The models come from `OMNIOCR_PROOFREAD_MODELS` or `--proofread-models A,B`, the key only from
+  `OMNIOCR_VLM_API_KEY`.
+- Answers are stored in `~/.omniocr/proofread`, so a second run over the same book sends nothing. The
+  files contain text of the book.
+- `--json` gains a `proofread` object. A page with a failed reading gives exit code 1; the output is
+  still written.
+- The review UI does not show these suggestions yet.
+
 ### Changed — a vision model checks doubtful lines instead of voting
 
 - `--unlimited-ocr-url` and `OMNIOCR_VLM_API_KEY` no longer add a voter to every page. The model is
@@ -21,7 +36,7 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
   doubtful line is flagged `vlm_unavailable` when the model cannot be reached.
 - A page the engines read nothing on carries the model's text as `DocumentPage.unverified_text`,
   shown in the review UI and never exported.
-- "Accept all reversible" skips `vlm_reading`, so an unread guess cannot become training data.
+- "Accept all reversible" skips every vision-model suggestion, so an unread guess cannot become training data.
 - With both models configured, Unlimited-OCR is asked first and the cloud VLM only if it fails.
 
 ### Fixed

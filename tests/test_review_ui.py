@@ -7,15 +7,23 @@ in another, which is how edit mode crashed with ``NameError`` (audit [9]).
 
 from __future__ import annotations
 
+import io
 from pathlib import Path
 
 import pytest
 
 pytest.importorskip("streamlit")
 
+from streamlit.delta_generator import DeltaGenerator  # noqa: E402
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
+
+from omniocr import composition  # noqa: E402
 from omniocr.application.arbitration import VLM_READING  # noqa: E402
+from omniocr.application.proofreading import (  # noqa: E402
+    PROOFREAD_AGREED,
+    PROOFREAD_DISPUTED,
+)
 from omniocr.domain.models import (  # noqa: E402
     BBox,
     Confidence,
@@ -165,9 +173,36 @@ def _labels(app: AppTest) -> list[str]:
     return [b.label for b in app.sidebar.button]
 
 
-def test_accept_all_leaves_a_vision_models_reading_for_the_reviewer() -> None:
+def test_the_cloud_page_reader_gets_the_address_from_the_settings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Without it, someone who set a local address would still send pages to OpenRouter."""
+    built: dict[str, object] = {}
+
+    class _Upload(io.BytesIO):
+        file_id = "1"
+        name = "book.pdf"
+
+    def fake(**options: object) -> None:
+        built.update(options)
+        raise ImportError("stop here")
+
+    monkeypatch.setattr(DeltaGenerator, "file_uploader", lambda *a, **k: _Upload(b"%PDF"))
+    monkeypatch.setattr(composition, "create_ensemble_pipeline", fake)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("OMNIOCR_ENABLE_VLM", "true")
+    monkeypatch.setenv("OMNIOCR_VLM_API_KEY", "k")
+    monkeypatch.setenv("OMNIOCR_VLM_API_URL", "http://localhost:1/v1")
+
+    AppTest.from_file(str(_UI), default_timeout=60).run()
+
+    assert (built["vlm_api_key"], built["vlm_api_url"]) == ("k", "http://localhost:1/v1")
+
+
+@pytest.mark.parametrize("reason", [VLM_READING, PROOFREAD_AGREED, PROOFREAD_DISPUTED])
+def test_accept_all_leaves_a_vision_models_reading_for_the_reviewer(reason: str) -> None:
     """Accepted in bulk, an unread guess would be saved as ground truth and trained on."""
-    reading = Suggestion(_LINE_ID, "καὶ τὸν λόγον", "καὶ τὴν λόγον", VLM_READING)
+    reading = Suggestion(_LINE_ID, "καὶ τὸν λόγον", "καὶ τὴν λόγον", reason)
     app = _app(edit_mode=False, text="καὶ τὸν λόγον", suggestions=(reading,))
     _click(app, "Accept all reversible")
     assert not app.exception

@@ -36,9 +36,11 @@ _CUTS: dict[int, tuple[float, ...]] = {1: (0.25, 0.5, 0.75), 2: (0.15, 0.4, 0.65
 # Neighbouring strips share this much of the page: no line is seen only in halves.
 _OVERLAP = 0.10
 MAX_FAILED_CALLS = 3
-# A dense polytonic page is about 2,500 tokens of text; the JSON around it and a
-# model's reasoning need room too.
-DEFAULT_MAX_TOKENS = 8192
+# A dense polytonic page is about 2,500 tokens of text, but a model's reasoning
+# counts too: at 8,192 Gemini 4 Neon was cut off on all three fixture pages, and
+# with room enough it took over three minutes a page (docs/ENGINE_ACCURACY.md).
+DEFAULT_MAX_TOKENS = 32_000
+DEFAULT_TIMEOUT_S = 900.0
 
 _PROMPT = """\
 You are proofreading OCR text of one printed page in Greek.
@@ -107,6 +109,25 @@ class VLMProofreader(IProofreader):
         # Pages are proofread in parallel and share the count.
         self._lock = threading.Lock()
         self._failed_calls = 0
+
+    @property
+    def identity(self) -> str:
+        """Everything but the page that shapes an answer, for a store of answers.
+
+        The cuts tell the two readings apart. The token limit is absent: it can
+        only spoil an answer, and a spoiled one is never stored.
+        """
+        return json.dumps(
+            [
+                self._client.api_url,
+                self._client.model,
+                self._edges,
+                _OVERLAP,
+                _PROMPT,
+                self._temperature,
+                self._reasoning,
+            ]
+        )
 
     def read(
         self, page: RawPage, lines: Sequence[OCRLine], context: TenantContext
@@ -254,4 +275,10 @@ def _line_id(number: object, ids: Sequence[str]) -> str:
     return ids[number - 1]
 
 
-__all__ = ["DEFAULT_MAX_TOKENS", "MAX_FAILED_CALLS", "VLMProofreader", "parse_reading"]
+__all__ = [
+    "DEFAULT_MAX_TOKENS",
+    "DEFAULT_TIMEOUT_S",
+    "MAX_FAILED_CALLS",
+    "VLMProofreader",
+    "parse_reading",
+]

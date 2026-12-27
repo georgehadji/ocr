@@ -38,7 +38,11 @@ from omniocr.infrastructure.chat_client import ChatClient
 from omniocr.infrastructure.config import Settings
 from omniocr.infrastructure.ingest import DocumentPageSource
 from omniocr.infrastructure.vlm import DEFAULT_API_URL
-from omniocr.infrastructure.vlm_proofreader import DEFAULT_MAX_TOKENS, VLMProofreader
+from omniocr.infrastructure.vlm_proofreader import (
+    DEFAULT_MAX_TOKENS,
+    DEFAULT_TIMEOUT_S,
+    VLMProofreader,
+)
 from omniocr.ports.interfaces import RawPage
 
 CORPUS = Path("tests/corpus")
@@ -234,7 +238,7 @@ def main() -> int:
     parser.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
     parser.add_argument("--reasoning", help='effort of a reasoning model, e.g. "low"')
     parser.add_argument(
-        "--timeout", type=float, default=300, help="seconds for one answer"
+        "--timeout", type=float, default=DEFAULT_TIMEOUT_S, help="seconds for one answer"
     )
     args = parser.parse_args()
     key = os.environ.get("OMNIOCR_VLM_API_KEY", "")

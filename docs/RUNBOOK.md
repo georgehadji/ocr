@@ -45,7 +45,9 @@ API: http://localhost:8000/docs
 | `OMNIOCR_MAX_UPLOAD_BYTES` | 2 GB | Max upload size |
 | `OMNIOCR_ENABLE_VLM` | `false` | Desktop review UI only. Let a vision model read pages with doubtful lines (suggestions only). Whole page images are sent to it. Server and cloud ignore it and log a warning; the CLI uses `--unlimited-ocr-url` instead |
 | `OMNIOCR_UNLIMITED_OCR_URL` | — | Desktop review UI only. OpenAI-compatible endpoint serving Unlimited-OCR-2; asked first |
-| `OMNIOCR_VLM_API_KEY` | — | Desktop review UI only. OpenRouter API key; asked when it is the only model set, or when Unlimited-OCR fails |
+| `OMNIOCR_VLM_API_KEY` | — | Desktop review UI and `omniocr run --proofread`. OpenRouter API key. In the UI that model is asked when it is the only one set, or when Unlimited-OCR fails |
+| `OMNIOCR_VLM_API_URL` | OpenRouter | Desktop review UI and `--proofread`. OpenAI-compatible address that gets the page images instead of OpenRouter. `--proofread` then needs no key |
+| `OMNIOCR_PROOFREAD_MODELS` | — | CLI only. The two models of `omniocr run --proofread`: `A,B`, or `A,A` for one model reading twice. Setting it sends nothing; the flag does |
 | `OMNIOCR_APP_NAME` | `"omniocr"` | App identifier for logs |
 | `OMNIOCR_MAX_WORKERS` | `1` | Pages a server or cloud worker recognizes at once (1 = one after another). The CLI uses `--workers` instead |
 | `OMNIOCR_CACHE_TTL` | — | Cache TTL in seconds for CachingEngine (unset = no TTL) |

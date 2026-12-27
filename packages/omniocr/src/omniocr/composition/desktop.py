@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from omniocr.application.post_correction import SuggestOnlyCorrector
 from omniocr.application.pipeline import PipelineOrchestrator
+from omniocr.application.proofreading import Proofreader
 from omniocr.application.structure import DocumentAssembler, IdentityAssembler
 from omniocr.application.layout import FallbackLayoutAnalyzer
+from omniocr.infrastructure.chat_client import ChatClient
 from omniocr.infrastructure.config import DEFAULT_TESSERACT_LANGUAGE
+from omniocr.infrastructure.proofread_store import PROOFREAD_DIR, StoredProofreader
 from omniocr.infrastructure.tesseract import TesseractEngine, TesseractLayoutAnalyzer
 from omniocr.infrastructure.ingest import DocumentPageSource
 from omniocr.infrastructure.preprocess import (
@@ -49,6 +53,7 @@ from omniocr.infrastructure.unlimited_ocr import DEFAULT_MODEL as DEFAULT_UNLIMI
 from omniocr.infrastructure.calamari import CalamariEngine
 from omniocr.infrastructure.unlimited_ocr import UnlimitedOCREngine
 from omniocr.infrastructure.vlm import VLMEngine
+from omniocr.infrastructure.vlm_proofreader import DEFAULT_TIMEOUT_S, VLMProofreader
 
 # The scripts the ensemble routes to Kraken and the opt-in Calamari voter, and
 # the only ones a vision model reads. Every other script falls through to
@@ -179,6 +184,36 @@ def create_tesseract_pipeline(
     )
 
 
+def _create_proofreader(
+    models: Sequence[str], api_key: str | None, api_url: str | None, script: Script
+) -> Proofreader:
+    """Two stored readings of every page; ``ValueError`` when they cannot work."""
+    if len(models) != 2:
+        raise ValueError("proofreading needs two model names, A,B or A,A for one reading twice")
+    if script not in ENSEMBLE_SCRIPTS:
+        # Pontian above all: a vision model may rewrite the dialect as standard Greek.
+        raise ValueError(f"proofreading is not offered for the script {script.value!r}")
+    if not api_key and not api_url:
+        raise ValueError(
+            "proofreading needs OMNIOCR_VLM_API_KEY, or OMNIOCR_VLM_API_URL for a server "
+            "that asks for no key"
+        )
+
+    def client(model: str) -> ChatClient:
+        return ChatClient(
+            api_url or DEFAULT_VLM_API_URL,
+            api_key or "EMPTY",
+            model,
+            timeout_s=DEFAULT_TIMEOUT_S,
+            retry=True,
+        )
+
+    return Proofreader(
+        StoredProofreader(VLMProofreader(client(models[0]), reading=1), PROOFREAD_DIR),
+        StoredProofreader(VLMProofreader(client(models[1]), reading=2), PROOFREAD_DIR),
+    )
+
+
 def create_ensemble_pipeline(
     tesseract_language: str,
     kraken_model_path: str,
@@ -196,6 +231,7 @@ def create_ensemble_pipeline(
     variants: int = 1,
     text_layer: bool = True,
     event_bus: IEventBus | None = None,
+    proofread_models: Sequence[str] = (),
 ) -> PipelineOrchestrator:
     """Build a CPU ensemble with script rules injected at the composition root.
 
@@ -226,7 +262,17 @@ def create_ensemble_pipeline(
     a job the server may still be running. A circuit breaker instead skips it
     for one timeout's length after a failure, so a dead server costs one
     timeout per window rather than two per page.
+
+    ``proofread_models`` names the two models that compare every line with the
+    print (``application/proofreading.py``), at ``vlm_api_url`` with
+    ``vlm_api_key``. The cloud VLM is then left out as a page reader:
+    proofreading covers its pages, and they would be billed three times.
     """
+    proofreader = (
+        _create_proofreader(proofread_models, vlm_api_key, vlm_api_url, script)
+        if proofread_models
+        else None
+    )
     tesseract = RetryingEngine(TesseractEngine(tesseract_language))
     kraken_model_path = kraken_model_path or resolve_kraken_model(script=script)
     _verify_against_manifest(Path(kraken_model_path))
@@ -245,7 +291,7 @@ def create_ensemble_pipeline(
                 reset_timeout=UnlimitedOCREngine.timeout_s,
             )
         )
-    if vlm_api_key is not None:
+    if vlm_api_key is not None and proofreader is None:
         page_readers.append(
             RetryingEngine(
                 VLMEngine(
@@ -293,6 +339,7 @@ def create_ensemble_pipeline(
         max_workers=workers if workers > 1 else None,
         variants=_variant_processors(variants),
         page_readers=page_readers if script in ENSEMBLE_SCRIPTS else (),
+        proofreader=proofreader,
     )
 
 

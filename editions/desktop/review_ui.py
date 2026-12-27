@@ -22,7 +22,6 @@ from typing import Any, NoReturn
 import streamlit as st
 from PIL import Image
 
-from omniocr.application.arbitration import VLM_READING
 from omniocr.application.metrics import character_error_rate
 from omniocr.composition import create_ensemble_pipeline
 from omniocr.domain.models import (
@@ -38,6 +37,7 @@ from omniocr.infrastructure.corrections_store import SqliteCorrectionStore
 from omniocr.infrastructure.exporters import MarkdownExporter
 from omniocr.infrastructure.logging import configure_logging
 from omniocr.infrastructure.review import (
+    VISION_REASONS,
     ReviewLine,
     ReviewPhase,
     UndoLog,
@@ -481,6 +481,7 @@ if uploaded_file is not None and phase is ReviewPhase.OCR_RUNNING:
                     script=Script.POLYTONIC,
                     exporter=MarkdownExporter(),
                     vlm_api_key=vlm_key,
+                    vlm_api_url=cfg.vlm_api_url,
                     unlimited_ocr_url=cfg.unlimited_ocr_url if cfg.enable_vlm else None,
                 )
             except ImportError as exc:
@@ -610,7 +611,7 @@ if st.session_state.review_document is not None:
                 # A vision model's reading is accepted line by line, against the
                 # image: in bulk it would become unread "ground truth".
                 applicable = [
-                    s for s in line.suggestions if s.reversible and s.reason != VLM_READING
+                    s for s in line.suggestions if s.reversible and s.reason not in VISION_REASONS
                 ]
                 current = _final_text(line)
                 updated = apply_suggestions(current, applicable)

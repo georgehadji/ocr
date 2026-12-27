@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Sequence
 
 from omniocr.domain.corpus import SplitName
+from omniocr.domain.errors import IngestError
 from omniocr.infrastructure.config import DEFAULT_TESSERACT_LANGUAGE
 from omniocr.infrastructure.model_manifest import (
     MANIFEST_PATH,
@@ -49,6 +50,7 @@ from omniocr.ports.interfaces import IExporter
 if TYPE_CHECKING:
     from omniocr.application.metrics import RegressionBaseline
     from omniocr.application.pipeline import PipelineOrchestrator
+    from omniocr.infrastructure.config import Settings
 
 
 # Exit codes. Stable contract for scripted callers — do not renumber.
@@ -391,6 +393,74 @@ def _select_kraken_model(args: argparse.Namespace, document: bytes) -> str:
     return _resolve_model(None, Script(args.script))
 
 
+def _model_pair(value: str) -> str:
+    """Check ``--proofread-models`` while parsing, before any work starts."""
+    names = [name.strip() for name in value.split(",")]
+    if len(names) != 2 or not all(names):
+        raise argparse.ArgumentTypeError(f"{value!r} is not two model names, like A,B or A,A")
+    return ",".join(names)
+
+
+def _proofread_settings(args: argparse.Namespace) -> Settings | None:
+    """The settings to proofread with, or None when neither flag was given."""
+    from omniocr.infrastructure.config import Settings
+
+    named = getattr(args, "proofread_models", None)
+    if not named and not getattr(args, "proofread", False):
+        return None
+    environ = dict(os.environ)
+    if named:
+        environ["OMNIOCR_PROOFREAD_MODELS"] = named
+    settings = Settings.from_env(environ)
+    if not settings.proofread_models:
+        raise ValueError(
+            "--proofread needs two models: set OMNIOCR_PROOFREAD_MODELS=A,B or use "
+            "--proofread-models A,B"
+        )
+    return settings
+
+
+def _announce_proofreading(settings: Settings, pages: int, args: argparse.Namespace) -> None:
+    """Say where the pages go and how many requests that can be, before the first one."""
+    from omniocr.infrastructure.vlm import DEFAULT_API_URL
+
+    if args.max_pages is not None:
+        # Parallel pages are already under way when the last wanted one is done.
+        ahead = 2 * args.workers - 1 if args.workers > 1 else 0
+        pages = min(pages, max(1, args.max_pages) + ahead)
+    first, second = settings.proofread_models
+    print(
+        f"proofreading: sending up to {pages} page(s), image and text, to "
+        f"{settings.vlm_api_url or DEFAULT_API_URL} (models {first} and {second}): at most "
+        f"{2 * pages} requests, each repeated at most once. Pages with stored answers or an "
+        "exact text layer are not sent.",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
+def _proofread_counts(page: DocumentPage) -> tuple[int, int]:
+    """How many lines both readings correct alike, and how many a reading doubts."""
+    from omniocr.application.proofreading import PROOFREAD_AGREED, PROOFREAD_REASONS
+
+    agreed = {s.line_id for s in page.suggestions if s.reason == PROOFREAD_AGREED}
+    proofread = {s.line_id for s in page.suggestions if s.reason in PROOFREAD_REASONS}
+    return len(agreed), len(proofread - agreed)
+
+
+def _proofread_summary(settings: Settings, pages: Sequence[DocumentPage]) -> dict[str, Any]:
+    """The ``proofread`` object of ``--json``."""
+    counts = [_proofread_counts(page) for page in pages]
+    reports = [(page.number, page.proofread) for page in pages if page.proofread is not None]
+    return {
+        "models": list(settings.proofread_models),
+        "agreed": sum(agreed for agreed, _ in counts),
+        "disputed": sum(disputed for _, disputed in counts),
+        "pages_incomplete": [number for number, report in reports if report.errors],
+        "pages_order_doubtful": [number for number, report in reports if report.order_doubtful],
+    }
+
+
 def _build_pipeline(args: argparse.Namespace, exporter: IExporter) -> PipelineOrchestrator:
     from omniocr.composition.desktop import (
         create_ensemble_pipeline,
@@ -407,6 +477,7 @@ def _build_pipeline(args: argparse.Namespace, exporter: IExporter) -> PipelineOr
             workers=args.workers,
             text_layer=not getattr(args, "no_text_layer", False),
         )
+    proofread: Settings | None = getattr(args, "proofread_settings", None)
     # kraken and ensemble share the ensemble root; it routes per script and
     # falls back to Tesseract for varieties Kraken is not the best tool for.
     return create_ensemble_pipeline(
@@ -420,6 +491,10 @@ def _build_pipeline(args: argparse.Namespace, exporter: IExporter) -> PipelineOr
         text_layer=not getattr(args, "no_text_layer", False),
         unlimited_ocr_url=getattr(args, "unlimited_ocr_url", None),
         calamari_model_glob=getattr(args, "calamari_model", None),
+        # Without the flag no key is passed on, so no cloud model can be asked.
+        proofread_models=proofread.proofread_models if proofread else (),
+        vlm_api_key=proofread.vlm_api_key if proofread else None,
+        vlm_api_url=proofread.vlm_api_url if proofread else None,
     )
 
 
@@ -577,6 +652,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
     for flag, attr in (
         ("--unlimited-ocr-url", "unlimited_ocr_url"),
         ("--calamari-model", "calamari_model"),
+        ("--proofread", "proofread"),
+        ("--proofread-models", "proofread_models"),
     ):
         if not getattr(args, attr, None):
             continue
@@ -612,6 +689,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     payload = source.read_bytes()
 
     try:
+        args.proofread_settings = _proofread_settings(args)
         exporter = _build_exporter(fmt, payload)
         if args.engine != "tesseract":
             # Resolve the model before wiring, so a bake-off's cost and its
@@ -625,6 +703,14 @@ def _cmd_run(args: argparse.Namespace) -> int:
     context = TenantContext(
         organization_id=args.org, user_id=args.user, subscription_tier="desktop"
     )
+
+    if args.proofread_settings is not None:
+        try:
+            total = orchestrator.count_pages(payload)
+        except IngestError:
+            pass  # a document that cannot be opened: the run below reports it
+        else:
+            _announce_proofreading(args.proofread_settings, total, args)
 
     # run_iteratively streams pages so progress is visible and --max-pages can
     # stop early; a per-page failure is captured on the page, not raised.
@@ -645,7 +731,13 @@ def _cmd_run(args: argparse.Namespace) -> int:
         # machine-clean either way, and an unattended caller processing a long
         # book needs to see that it is still making progress.
         state = "failed" if page.failures else "ok"
-        print(f"page {number}: {state} ({len(page.lines)} lines)", file=sys.stderr)
+        counts = f"{len(page.lines)} lines"
+        if page.proofread is not None:
+            agreed, disputed = _proofread_counts(page)
+            counts += f", proofread: {agreed} agreed, {disputed} disputed"
+        print(f"page {number}: {state} ({counts})", file=sys.stderr)
+        for error in page.proofread.errors if page.proofread is not None else ():
+            print(f"page {number}: not fully proofread: {error}", file=sys.stderr)
         if args.max_pages is not None and len(pages) >= args.max_pages:
             break
 
@@ -687,6 +779,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
     empty_pages = [f["page"] for f in failures if f["type"] == FailureKind.EMPTY_PAGE]
     real_failures = [f for f in failures if f["type"] != FailureKind.EMPTY_PAGE]
     ok = not real_failures and len(empty_pages) < len(pages)
+    proofread: dict[str, Any] | None = None
+    if args.proofread_settings is not None:
+        proofread = _proofread_summary(args.proofread_settings, pages)
+        ok = ok and not proofread["pages_incomplete"]
     if args.json:
         from omniocr.infrastructure.engine_report import describe_engines
 
@@ -704,12 +800,19 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 "suggestions": suggestion_count,
                 "failures": real_failures,
                 "empty_pages": empty_pages,
+                # Additive: absent when the run was not asked to proofread.
+                **({"proofread": proofread} if proofread is not None else {}),
             }
         )
     else:
         print(
             f"wrote {out} ({len(pages)} pages, {line_count} lines, {suggestion_count} suggestions)"
         )
+        if proofread is not None:
+            print(
+                f"proofread: {proofread['agreed']} lines agreed, {proofread['disputed']} "
+                "disputed. These are suggestions: the exported text is unchanged."
+            )
     if empty_pages and not args.json:
         print(f"{len(empty_pages)} pages had no text: {empty_pages}", file=sys.stderr)
 
@@ -848,6 +951,24 @@ def build_parser() -> argparse.ArgumentParser:
             "add Calamari (GPLv3, run as a separate calamari-predict process) as an "
             "extra voter using this checkpoint (kraken/ensemble engines only)"
         ),
+    )
+    run.add_argument(
+        "--proofread",
+        action="store_true",
+        help=(
+            "have the two models in OMNIOCR_PROOFREAD_MODELS compare every line with the "
+            "print. PAGE IMAGES AND TEXT ARE SENT to OpenRouter, or to OMNIOCR_VLM_API_URL, "
+            "and a paid provider bills them; the key comes from OMNIOCR_VLM_API_KEY. "
+            "Corrections are suggestions, never exported. Answers are stored in "
+            "~/.omniocr/proofread and not asked for again. With --workers N and --max-pages, "
+            "up to 2 x N extra pages may be sent (kraken/ensemble engines only)"
+        ),
+    )
+    run.add_argument(
+        "--proofread-models",
+        type=_model_pair,
+        metavar="A,B",
+        help="proofread with these two models instead; A,A has one model read twice",
     )
     run.add_argument("--org", default="cli", help="tenant organization id for provenance")
     run.add_argument("--user", default="cli", help="user id for provenance")

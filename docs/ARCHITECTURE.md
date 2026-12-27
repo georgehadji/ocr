@@ -31,7 +31,8 @@ a genuine Pontian word or a non-standard Byzantine spelling into standard Greek
   round-trippable to the page image.
 - **VLM output is never the unaudited sole source.** It is an opt-in second opinion,
   gated behind an explicit toggle. A line of it is offered only as a suggestion, and only when
-  close to what a box-grounded engine read; otherwise the line is flagged.
+  close to what a box-grounded engine read; otherwise the line is flagged. One exception: when
+  both readings of `--proofread` give the same distant text, it is offered, always as disputed.
 - **Post-correction suggests; the human decides.** Lexicons highlight; they do not rewrite.
 
 ---
@@ -125,6 +126,8 @@ the accuracy driver; Tesseract is the fast baseline and searchable-PDF box sourc
 6. **Reconcile** — confidence-weighted voting. With a VLM configured, a page holding a line
    the engines read very differently (or a page they read nothing on) is then sent to it once;
    its reading of that line becomes a suggestion, or a flag when it is far from every engine's.
+   With `--proofread`, two readings by vision models compare every line with the page image after
+   step 7 (`application/proofreading.py`); this replaces the cloud model of this step.
 7. **Post-correct** — see §5. Faithful = suggest-only.
 8. **Human review** — corrections stored as ground truth (ALTO/PAGE) — also v2 training fuel.
 9. **Export** — see §6.

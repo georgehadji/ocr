@@ -28,6 +28,9 @@ PROOFREAD_AGREED = "proofread_agreed"
 PROOFREAD_DISPUTED = "proofread_disputed"
 PROOFREAD_DIVERGENT = "proofread_divergent"
 PROOFREAD_NOT_TEXT = "proofread_not_text"
+PROOFREAD_REASONS = frozenset(
+    {PROOFREAD_AGREED, PROOFREAD_DISPUTED, PROOFREAD_DIVERGENT, PROOFREAD_NOT_TEXT}
+)
 
 # Typing variants of one printed sign. Accents, breathings and the iota
 # subscript carry meaning and are deliberately absent.
@@ -84,21 +87,31 @@ def _suggest(line: OCRLine, text: str, reason: str) -> Suggestion:
     return Suggestion(line_id=line.id, source_text=line.text, suggestion_text=text, reason=reason)
 
 
+def _agreed_text(line: OCRLine, first: _Verdict, second: _Verdict) -> str | None:
+    """The correction both readings make, or None."""
+    if first.text is None or second.text is None:
+        return None
+    if style_key(first.text) != style_key(second.text):
+        return None
+    # The two may still differ in typing style: offer the one that changes less.
+    # The text breaks a tie, so the order of the readings does not.
+    return min(first.text, second.text, key=lambda text: (edit_distance(line.text, text), text))
+
+
 def _compare_line(line: OCRLine, first: _Verdict, second: _Verdict) -> tuple[Suggestion, ...]:
     """The decision table of docs/PROOFREAD_PLAN.md §4.3; the first row that fits decides."""
+    unsure = first.unsure or second.unsure
+    agreed = _agreed_text(line, first, second)
+    if agreed is not None:
+        doubtful = unsure or _is_far(line, agreed)
+        return (_suggest(line, agreed, PROOFREAD_DISPUTED if doubtful else PROOFREAD_AGREED),)
     texts = [verdict.text for verdict in (first, second) if verdict.text is not None]
     near = [text for text in texts if not _is_far(line, text)]
-    unsure = first.unsure or second.unsure
     if len(near) < len(texts):
         disputed = (_suggest(line, text, PROOFREAD_DISPUTED) for text in near)
         return (flag(line, PROOFREAD_DIVERGENT), *disputed)
     if first.not_text and second.not_text:
         return (flag(line, PROOFREAD_NOT_TEXT),)
-    if len(near) == 2 and style_key(near[0]) == style_key(near[1]):
-        # The two may still differ in typing style: offer the one that changes
-        # less. The text breaks a tie, so the order of the readings does not.
-        closer = min(near, key=lambda text: (edit_distance(line.text, text), text))
-        return (_suggest(line, closer, PROOFREAD_DISPUTED if unsure else PROOFREAD_AGREED),)
     if near:
         return tuple(_suggest(line, text, PROOFREAD_DISPUTED) for text in near)
     if unsure or first.not_text or second.not_text:
@@ -124,6 +137,8 @@ def compare_readings(
     verdicts = zip(lines, _verdicts(lines, first), _verdicts(lines, second), strict=True)
     for line, one, other in verdicts:
         suggestions.extend(_compare_line(line, one, other))
+        if _agreed_text(line, one, other) is not None:
+            continue  # offered on its line, however far it is
         for text in (one.text, other.text):
             if text is not None and _is_far(line, text):
                 set_aside(LineText(line.id, text))
@@ -172,6 +187,7 @@ __all__ = [
     "PROOFREAD_DISPUTED",
     "PROOFREAD_DIVERGENT",
     "PROOFREAD_NOT_TEXT",
+    "PROOFREAD_REASONS",
     "Proofreader",
     "compare_readings",
     "style_key",
