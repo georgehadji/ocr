@@ -1,7 +1,9 @@
 # `--proofread`: every line checked twice against the print
 
 **Status:** 2026-12-27. The building blocks of step 2 are written and nothing uses them yet; `--proofread` does not exist.
-The fixtures are corrected but not yet checked by a person (step 1).
+Step 3 is measured ([ENGINE_ACCURACY.md](ENGINE_ACCURACY.md)) and the result is **go**: Claude Opus 5.6 with Gemini 4 Neon
+made at most 1 wrong change in 104 and left 79 of 427 errors. Opus reading twice left 38 and made at most 2 wrong changes
+in 117; whether it passes too depends on two damaged letters that a person must judge. The fixtures are corrected but not yet checked by a person (step 1).
 **Governing rules:** CLAUDE.md rule 1 (faithfulness), rule 4 (no engine calls in the UI), rule 7
 (strict typing); [ARCHITECTURE.md](ARCHITECTURE.md) §1.
 **Related:** [ENGINE_ACCURACY.md](ENGINE_ACCURACY.md) (measurements),
@@ -156,7 +158,8 @@ An answer that cannot be parsed is an `Err`, never an empty `PageReading`. Empty
 
 | One reading | The other | Result |
 |---|---|---|
-| X, far from the OCR line | anything | flag `proofread_divergent`, and X goes to `unplaced`; a close correction by the other reading is still a suggestion, `proofread_disputed` |
+| X, far from the OCR line | the same X | suggestion, `proofread_disputed` |
+| X, far from the OCR line | anything else | flag `proofread_divergent`, and X goes to `unplaced`; a close correction by the other reading is still a suggestion, `proofread_disputed` |
 | not text | not text | flag `proofread_not_text`; the reviewer empties the line |
 | X | X, both sure | suggestion, `proofread_agreed` |
 | X | anything else, or the same X when one is unsure | each correction as a suggestion, `proofread_disputed` |
@@ -173,8 +176,8 @@ never passed over in silence.
 - "Far" is `DIVERGENCE_CEILING` with `character_error_rate`, as in `arbitration.py`; `flag()` comes from there too.
   By hand, 71 changes were far and 70 of them were agreed. About two thirds were lines under 12 characters,
   mostly page numbers, where one wrong character is already a large share.
-- Offering a far reading, even an agreed one, needs a change to `ARCHITECTURE.md` §1, which allows only close ones.
-  Until the project owner approves it (section 9), the first row applies.
+- A far reading is offered only when both readings give it, and never as agreed (decided by the project owner,
+  section 9). `ARCHITECTURE.md` §1 states this exception to its rule that only close readings are offered.
 
 **Use case.** `Proofreader(first, second).review(raw_page, page, context) -> DocumentPage` makes the two calls at the
 same time (`ThreadPoolExecutor(2)`: it is all waiting), compares them and returns a copy of the page with the
@@ -239,8 +242,8 @@ the missing pages. Move to `CircuitBreakerEngine`'s rules if a long-lived proces
 **Caching decorator** over `IProofreader`, one JSON file per answer in `~/.omniocr/proofread/`, beside the review
 sessions.
 
-- The file name is the SHA-256 of the page image, the line texts, the address, the model, `PROMPT_VERSION`, the
-  model settings and **the number of the reading**. Without the last one, a model reading twice would be handed its
+- The file name is the SHA-256 of the page image, the line texts, the address, the model, the prompt, the
+  model settings and **the cuts of the reading**, which differ between the two. Without the last one, a model reading twice would be handed its
   own first answer, and everything would look agreed.
 - The organization id is left out on purpose: the CLI and the review UI use different ones, and would never find each
   other's answers.
@@ -248,7 +251,9 @@ sessions.
   stored answers. It says so and asks for nothing (4.9). The CLI's last line therefore says which models to set before
   opening the book.
 - Only good answers are stored, written beside the target and then swapped. An unreadable file counts as absent.
-- Lines are stored by position, not by id.
+- Lines are stored by position, not by id, in the form a model answers in. One parser checks both.
+- The prompt itself is part of the key, so there is no version number that somebody could forget to raise. The token
+  limit is not: it can only cut an answer off, and such an answer is not stored.
 
 ### 4.8 Settings, composition, CLI
 
@@ -257,15 +262,18 @@ sessions.
 | Setting | Meaning |
 |---|---|
 | `OMNIOCR_PROOFREAD_MODELS` | `A,B`, or `A,A` for one model reading twice. Empty means off. |
-| `OMNIOCR_VLM_API_URL` | The address, for proofreading and for the cloud page reader. New: only code can change it today. |
+| `OMNIOCR_VLM_API_URL` | The address, for proofreading and for the cloud page reader. Empty means OpenRouter. |
 
 There is no separate on/off setting to contradict the first one, and `OMNIOCR_ENABLE_VLM` plays no part: the CLI asks a
 model only when given the flag, and the review UI never asks (4.9). `problems()` reports a missing key when no address is
-set, and a number of names other than two. Its present message that the key "is ignored" while `enable_vlm` is off must
-not appear when proofreading models are set. Otherwise `omniocr doctor` would exit 3 for a setup that works.
+set, and a number of names other than two. Its message about a key that nothing uses does not appear when proofreading
+models are set. Otherwise `omniocr doctor` would exit 3 for a setup that works.
 
-The review UI builds the cloud page reader without an address today, so that reader always goes to OpenRouter. It must
-pass the setting on as `vlm_api_url`. Otherwise someone who set a local address would still send pages out.
+An answer may be 32,000 tokens long and take 15 minutes. With 8,192 tokens, Gemini 4 Neon was cut off on every
+fixture page; its reasoning counts toward the limit.
+
+The review UI passes the address on to the cloud page reader as `vlm_api_url`. Otherwise someone who set a local
+address would still send pages out.
 
 **Composition root** (`composition/desktop.py`): `create_ensemble_pipeline` gains `proofread_models`, builds store →
 proofreader → client for each reading, and leaves out the cloud page reader (D9). The review UI asks for the store
@@ -279,7 +287,8 @@ standard Greek (`ARCHITECTURE.md` §1).
   with `--unlimited-ocr-url`. The key comes only from the environment, because a typed key stays in the shell history.
 - `--engine tesseract` and other scripts are refused by the check that already exists for such flags.
 - Before the first page, stderr names the address and the models, and gives the largest possible number of requests.
-- Each progress line adds the agreed and disputed counts. The last line says to open the book in the review UI.
+- Each progress line adds the agreed and disputed counts. The last line says that the exported text is
+  unchanged. From step 5 on it also says to open the book in the review UI, and which models to set.
 - `--json` gains one `proofread` object: `models`, `agreed`, `disputed`, `pages_incomplete`, `pages_order_doubtful`.
 - A page with a failed reading makes the exit code 1. The output is still written.
 - With `--workers N` and `--max-pages`, up to 2 × N extra pages may already be in progress, and they are billed. The
@@ -352,8 +361,8 @@ Each step is one pull request and leaves the product working. The first three de
 |---|---|---|
 | 1 | Correct the three fixtures (appendix A) and compute their baselines again | corrected 2026-12-27; **open:** a person compares the words in appendix A with the print |
 | 2 | `ChatClient`, domain types, port, comparison, HTTP proofreader (4.1–4.3, 4.5, 4.6) | done 2026-12-27: tests pass; nothing is wired |
-| 3 | `scripts/check_proofread.py` and the measurement | numbers in `ENGINE_ACCURACY.md`; **go or stop** |
-| 4 | Store, settings, composition, pipeline, CLI, the address for the cloud page reader, and `VISION_REASONS` in the bulk button (4.4, 4.7, 4.8, D6) | `--proofread` works on a fixture page; a second run makes no calls |
+| 3 | `scripts/check_proofread.py` and the measurement | done 2026-12-27: **go** |
+| 4 | Store, settings, composition, pipeline, CLI, the address for the cloud page reader, and `VISION_REASONS` in the bulk button (4.4, 4.7, 4.8, D6) | done 2026-12-27: tried with a test server on the same computer, not yet with paid models; the second run made no calls |
 | 5 | The rest of the review UI (4.9), `README`, `ARCHITECTURE.md`, changelog | a CLI run is reviewed in the UI without new calls |
 
 `VISION_REASONS` belongs to step 4 and not to step 5. Otherwise the settings of step 4 would let the bulk button
@@ -371,6 +380,12 @@ different models, and one strong model reading twice. For each it reports:
    misses them.
 4. Disputed lines, tokens and seconds per page. Cost follows from the tokens and that day's price.
 
+The errors are planted in every second line the OCR read correctly, 11 lines on the three pages, and those lines are
+left out of numbers 1 and 2. That is few: a model that misses several is suspect, but finding all 11 proves little.
+Lines the OCR missed are not counted, and typing style is not an error. A page with a failed reading is not scored. Tried
+with a fake model on this computer that answers from the references, the errors fell from 427 characters to 13. The rest
+was in corrections too far from the OCR line to count as agreed. A fake that finds nothing leaves all 427.
+
 Continue only if one setup makes at most 1 wrong change in about 120 agreed ones, and leaves less than half of the
 OCR's errors. Otherwise stop; the corrected fixtures and the `ChatClient` split are still worth having.
 
@@ -383,7 +398,7 @@ Three pages of one book are a small sample. Before offering the feature for gene
 |---|---|---|---|
 | 1 | Which models, and what spending limit? | step 3 | the fixture pages are already public in the repository, so only the cost is at stake |
 | 2 | Faint accents: as seen, or the normal spelling? It also settles the last five lines of appendix A. | step 3 | as seen, marked unsure: this follows rule 1 |
-| 3 | May agreed readings far from the OCR line be offered (4.3)? | step 4 | yes, always as disputed |
+| 3 | May agreed readings far from the OCR line be offered (4.3)? | step 4 | decided 2026-12-27: yes, always as disputed |
 | 4 | A button for one page's agreed changes (4.9)? | step 5 | yes, if step 3 passes |
 
 ## 10. Left out

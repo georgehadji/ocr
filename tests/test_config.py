@@ -38,6 +38,9 @@ def test_settings_load_boolean_limits_and_secret_from_environment() -> None:
         Settings(),
         Settings(enable_vlm=True, vlm_api_key="k"),
         Settings(enable_vlm=True, unlimited_ocr_url="http://gpu:8000/v1"),
+        # Proofreading has its own switch, so these are complete with the VLM off.
+        Settings(vlm_api_key="k", proofread_models=("a", "b")),
+        Settings(vlm_api_url="http://gpu:8000/v1", proofread_models=("a", "a")),
     ],
 )
 def test_a_consistent_engine_set_has_no_problems(settings: Settings) -> None:
@@ -63,6 +66,26 @@ def test_a_vlm_setting_given_while_vlm_is_off_is_a_problem(settings: Settings, n
 
     assert name in problem
     assert "OMNIOCR_ENABLE_VLM" in problem
+
+
+@pytest.mark.parametrize(
+    "settings, name",
+    [
+        (Settings(vlm_api_key="k", proofread_models=("a",)), "OMNIOCR_PROOFREAD_MODELS"),
+        (Settings(proofread_models=("a", "b")), "OMNIOCR_VLM_API_KEY"),
+    ],
+)
+def test_proofreading_that_would_not_start_is_a_problem(settings: Settings, name: str) -> None:
+    (problem,) = settings.problems()
+    assert name in problem
+
+
+def test_the_proofreading_settings_come_from_the_environment() -> None:
+    settings = Settings.from_env(
+        {"OMNIOCR_PROOFREAD_MODELS": "a/x, b/y", "OMNIOCR_VLM_API_URL": " http://gpu/v1 "}
+    )
+    assert (settings.proofread_models, settings.vlm_api_url) == (("a/x", "b/y"), "http://gpu/v1")
+    assert Settings.from_env({"OMNIOCR_VLM_API_URL": ""}).vlm_api_url is None
 
 
 def test_a_problem_never_quotes_the_key() -> None:

@@ -16,6 +16,7 @@ from omniocr.application.arbitration import (
     locate_reading,
 )
 from omniocr.application.post_correction import SuggestOnlyCorrector
+from omniocr.application.proofreading import Proofreader
 from omniocr.domain.errors import EngineError, ExportError, IngestError, LayoutError, PipelineError
 from omniocr.domain.models import (
     BBox,
@@ -35,6 +36,7 @@ from omniocr.domain.models import (
     UnreadablePage,
     page_scoped_id,
 )
+from omniocr.domain.proofreading import ProofreadReport
 from omniocr.domain.result import Err, Ok, Result
 from omniocr.ports.interfaces import (
     IDocumentAssembler,
@@ -222,7 +224,11 @@ class PipelineOrchestrator:
         max_workers: int | None = None,
         variants: Sequence[tuple[str, IImageProcessor]] = (),
         page_readers: Sequence[IOCREngine] = (),
+        proofreader: Proofreader | None = None,
     ) -> None:
+        # Compares every line of a recognized page with the print. Unreadable
+        # pages and pages with an exact text layer never reach it.
+        self._proofreader = proofreader
         # Vision models, in order of preference: the next is asked only when
         # one fails. They never vote. A page is sent only when the engines read
         # some line very differently, or read nothing (ENHANCEMENT_PLAN A9).
@@ -664,7 +670,7 @@ class PipelineOrchestrator:
                 )
             )
 
-        return DocumentPage(
+        page = DocumentPage(
             number=raw_page.number,
             width=getattr(raw_page, "width", 1),
             height=getattr(raw_page, "height", 1),
@@ -673,6 +679,24 @@ class PipelineOrchestrator:
             failures=tuple(failures),
             unverified_text=unverified_text,
         )
+        return self._proofread(raw_page, page, context)
+
+    def _proofread(
+        self, raw_page: RawPage, page: DocumentPage, context: TenantContext
+    ) -> DocumentPage:
+        """``page`` with the proofreader's suggestions; unchanged when there is none.
+
+        It has its own guard, because ``_guarded`` replaces the whole page: a
+        fault here must not cost a page that is already recognized.
+        """
+        if self._proofreader is None:
+            return page
+        try:
+            return self._proofreader.review(raw_page, page, context)
+        except Exception as exc:
+            self._log.error("proofreading_failed", page=page.number, error=type(exc).__name__)
+            report = ProofreadReport(errors=(f"proofreading failed: {type(exc).__name__}",))
+            return replace(page, proofread=report)
 
     def _read_page(self, page: RawPage, context: TenantContext) -> str | None:
         """The first page reader's text that arrives, or None when every reader failed."""

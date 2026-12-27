@@ -20,6 +20,8 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Final, Tuple
 
+from omniocr.application.arbitration import VLM_READING
+from omniocr.application.proofreading import PROOFREAD_REASONS
 from omniocr.domain.corrections import Correction
 from omniocr.domain.errors import IngestError, TrainingError
 from omniocr.domain.models import (
@@ -35,6 +37,10 @@ from omniocr.domain.models import (
 from omniocr.domain.result import Result
 from omniocr.infrastructure.ingest import DocumentPageSource, ImagePage
 from omniocr.ports.interfaces import ICorrectionStore
+
+# Suggestions from a vision model. Each is accepted by a person who looks at the
+# image: accepted in bulk, an unread guess would become "ground truth".
+VISION_REASONS: Final = PROOFREAD_REASONS | {VLM_READING}
 
 
 @dataclass(frozen=True, slots=True)
@@ -453,6 +459,7 @@ __all__ = [
     "SessionData",
     "UndoEntry",
     "UndoLog",
+    "VISION_REASONS",
     "build_review_document",
     "build_review_page",
     "confidence_style",

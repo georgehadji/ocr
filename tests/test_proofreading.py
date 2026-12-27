@@ -34,6 +34,7 @@ OCR = "μὴν ἀντισχύξη τὴ Θεσσαλονίκη"
 FIX = "μὴν ἀντικρύζη τὴ Θεσσαλονίκη"
 OTHER_FIX = "μὴν ἀντικρύζῃ τὴ Θεσσαλονίκη"
 FAR = "ἐντελῶς ἄλλο κείμενο ἐδῶ, ὄχι αὐτό"
+OTHER_FAR = "κάτι τρίτο, ποὺ δὲν ἔχει σχέση"
 
 
 def _line(text: str = OCR, line_id: str = "p1-a") -> OCRLine:
@@ -54,7 +55,9 @@ UNSURE = PageReading(unsure=("p1-a",))
     [
         # One reading far from the OCR line: a flag, and the near one survives it.
         (_fix(FAR), NOTHING, [(PROOFREAD_DIVERGENT, "")]),
-        (_fix(FAR), _fix(FAR), [(PROOFREAD_DIVERGENT, "")]),
+        # Both read the same far text: offered, but never as agreed.
+        (_fix(FAR), _fix(FAR), [(PROOFREAD_DISPUTED, FAR)]),
+        (_fix(FAR), _fix(OTHER_FAR), [(PROOFREAD_DIVERGENT, "")]),
         (_fix(FAR), None, [(PROOFREAD_DIVERGENT, "")]),
         (_fix(FAR), _fix(FIX), [(PROOFREAD_DIVERGENT, ""), (PROOFREAD_DISPUTED, FIX)]),
         (NOT_TEXT, NOT_TEXT, [(PROOFREAD_NOT_TEXT, "")]),
@@ -155,6 +158,10 @@ def test_text_without_a_place_is_listed_once() -> None:
         LineText("p1-b", "«λεζάντα»"),
         LineText("p1-a", "μόνο ἡ δεύτερη"),
     )
+
+
+def test_a_far_text_both_readings_give_is_not_also_listed_without_a_place() -> None:
+    assert compare_readings([_line()], _fix(FAR), _fix(FAR))[1] == ()
 
 
 class _Reader:

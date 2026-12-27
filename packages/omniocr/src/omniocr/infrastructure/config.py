@@ -46,6 +46,11 @@ class Settings:
     tesseract_language: str = _DEFAULT_TESSERACT_LANGUAGE
     kraken_model_path: str = _DEFAULT_KRAKEN_MODEL_PATH
     vlm_api_key: str | None = field(default=None, repr=False)
+    # Where the cloud page reader and ``--proofread`` send pages; None is OpenRouter.
+    vlm_api_url: str | None = None
+    # The two models of ``omniocr run --proofread``. Setting them starts nothing:
+    # only that flag does.
+    proofread_models: tuple[str, ...] = ()
     # OpenAI-compatible endpoint serving Unlimited-OCR-2. Gated by
     # ``enable_vlm`` like the key above: it is a VLM, so it stays opt-in.
     unlimited_ocr_url: str | None = None
@@ -99,13 +104,25 @@ class Settings:
                 "OMNIOCR_UNLIMITED_OCR_URL is set: no vision model will run"
             )
         if not self.enable_vlm:
-            if self.vlm_api_key:
+            if self.vlm_api_key and not self.proofread_models:
                 found.append(
-                    "OMNIOCR_VLM_API_KEY is set but OMNIOCR_ENABLE_VLM is off: it is ignored"
+                    "OMNIOCR_VLM_API_KEY is set but OMNIOCR_ENABLE_VLM is off and "
+                    "OMNIOCR_PROOFREAD_MODELS is empty: only --proofread-models uses it"
                 )
             if self.unlimited_ocr_url:
                 found.append(
                     "OMNIOCR_UNLIMITED_OCR_URL is set but OMNIOCR_ENABLE_VLM is off: it is ignored"
+                )
+        if self.proofread_models:
+            if len(self.proofread_models) != 2:
+                found.append(
+                    "OMNIOCR_PROOFREAD_MODELS must hold two model names, A,B or A,A: "
+                    "--proofread will not start"
+                )
+            if not self.vlm_api_key and not self.vlm_api_url:
+                found.append(
+                    "OMNIOCR_PROOFREAD_MODELS is set but neither OMNIOCR_VLM_API_KEY nor "
+                    "OMNIOCR_VLM_API_URL is: --proofread will not start"
                 )
         return tuple(found)
 
@@ -127,6 +144,8 @@ class Settings:
             ),
             kraken_model_path=values.get("OMNIOCR_KRAKEN_MODEL_PATH", _DEFAULT_KRAKEN_MODEL_PATH),
             vlm_api_key=values.get("OMNIOCR_VLM_API_KEY"),
+            vlm_api_url=values.get("OMNIOCR_VLM_API_URL", "").strip() or None,
+            proofread_models=_env_list(values.get("OMNIOCR_PROOFREAD_MODELS", "")),
             unlimited_ocr_url=values.get("OMNIOCR_UNLIMITED_OCR_URL"),
             upload_dir=Path(values.get("OMNIOCR_UPLOAD_DIR", "uploads")),
             result_dir=Path(values.get("OMNIOCR_RESULT_DIR", "results")),

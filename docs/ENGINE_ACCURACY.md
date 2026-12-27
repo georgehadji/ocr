@@ -453,6 +453,31 @@ this run gives that table's figures exactly, so the whole difference comes from 
 Every figure above that was scored on these three pages uses the old references and is probably
 slightly too high; only this table was measured again. Kraken still wins the corpus and loses scan-2.
 
+## Update, 2026-12-27: two vision-model readings as proofreaders
+
+Step 3 of [PROOFREAD_PLAN.md](PROOFREAD_PLAN.md), run on the three scan pages through OpenRouter with
+`scripts/check_proofread.py`. Errors are characters, on lines without a planted error; typing style is not counted.
+
+| Setup | Agreed changes | Not as the reference | Errors before → after | Planted errors restored | Disputed lines | Tokens in / out | Seconds a page |
+|---|---|---|---|---|---|---|---|
+| `anthropic/claude-opus-5.6` twice | 117 | 10 | 427 → 38 | 11 of 11 | 2 | 80,396 / 19,851 | 26 |
+| `anthropic/claude-opus-5.6` + `google/gemini-4-neon` | 104 | 7 | 427 → 79 | 10 of 11 | 16 | 59,966 / 85,388 | 204 |
+
+The second setup needs `--max-tokens 32000 --timeout 900`: at the default of 8,192 tokens all three Gemini answers were
+cut off. At that day's prices a page cost about $0.24 with Opus twice and $0.50 to $0.60 with the two models.
+
+The 10 differing changes were compared with enlarged crops of the print. Four are lines the reference does not
+contain, and the changes match the print. One differs only in a space. Five are the open lines of the plan's
+appendix A: in three the change shows what is printed (a raised dot, two missing accents). In the other two
+(`δυτικὰ`, `τὰ`) the letter is damaged and could be ο or α; the grammar asks for α. So no change is clearly wrong,
+and two are open.
+
+The 7 differing changes of the two models are all among those 10, and only one of them (`τὰ`) is open. The two models
+together therefore made at most 1 wrong change in 104, whichever way that letter is read.
+
+Limits: three pages of one book. The crops were judged by Claude, not by a person, and the references had been
+corrected after readings by Claude, so they are not independent of the first setup, and only partly of the second.
+
 ## Reproducing
 
 Kraken runs at roughly 60–90 s per page per model on CPU, so all three models
@@ -480,3 +505,11 @@ python scripts/check_unlimited_ocr.py http://127.0.0.1:30000/v1
 ```
 
 Add `--ngram-guard` to the server for the model card's decoding settings.
+
+Whether two vision-model readings can proofread a page (`docs/PROOFREAD_PLAN.md`, step 3) is measured
+with the command below. It sends the three scan fixtures to the provider, two requests a page for each
+pair of models, and needs `OMNIOCR_VLM_API_KEY`:
+
+```bash
+python scripts/check_proofread.py provider/model-a,provider/model-b provider/model-a,provider/model-a
+```
