@@ -26,6 +26,19 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
   answers. A button accepts the changes both readings agree on, for one page at a time; it skips every
   line the reviewer edited or accepted.
 
+### Changed — the cloud page reader's default model is Claude Sonnet 5.6
+
+- It was `google/gemini-3.5-flash-lite`, which failed on two of five measured pages (one was a lost connection)
+  and stopped early on a third. `anthropic/claude-sonnet-5.6` read all five, with the fewest errors on average.
+  **A page costs about $0.03 instead of $0.004.** Only pages with doubtful lines are sent, and only when the
+  cloud reader is switched on. See `docs/MODEL_CHOICE.md`.
+
+### Fixed — the cloud page reader could stop in the middle of a dense page
+
+- `VLMEngine` allowed 2,048 tokens for an answer; a dense polytonic page needs more than that. It now allows
+  8,192. `scripts/check_unlimited_ocr.py --models` compares models for this job, and
+  `docs/MODEL_CHOICE.md` says which model does which job.
+
 ### Changed — a vision model checks doubtful lines instead of voting
 
 - `--unlimited-ocr-url` and `OMNIOCR_VLM_API_KEY` no longer add a voter to every page. The model is

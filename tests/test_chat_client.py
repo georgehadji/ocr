@@ -111,7 +111,7 @@ def test_the_page_reader_sends_what_it_sent_before(
     assert isinstance(request.data, bytes)
     body = json.loads(request.data)
     assert body.get("reasoning") == reasoning
-    assert (body["max_tokens"], body["temperature"], body["top_p"]) == (2048, 0.0, 1.0)
+    assert (body["max_tokens"], body["temperature"], body["top_p"]) == (8192, 0.0, 1.0)
     assert request.get_header("Http-referer") == "https://example.com"
     assert request.get_header("X-title") == "OmniOCR"
 
