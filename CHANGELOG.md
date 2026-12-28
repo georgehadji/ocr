@@ -26,6 +26,12 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
   answers. A button accepts the changes both readings agree on, for one page at a time; it skips every
   line the reviewer edited or accepted.
 
+### Fixed — the cloud page reader could stop in the middle of a dense page
+
+- `VLMEngine` allowed 2,048 tokens for an answer; a dense polytonic page needs more than that. It now allows
+  8,192. `scripts/check_unlimited_ocr.py --models` compares models for this job, and
+  `docs/MODEL_CHOICE.md` says which model does which job.
+
 ### Changed — a vision model checks doubtful lines instead of voting
 
 - `--unlimited-ocr-url` and `OMNIOCR_VLM_API_KEY` no longer add a voter to every page. The model is

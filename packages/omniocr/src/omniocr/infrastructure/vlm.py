@@ -62,10 +62,11 @@ class VLMEngine(IOCREngine):
     """
 
     name = "vlm"
-    # Class-level so a subclass serving a different model can raise them
-    # without restating the request: a dense page from a dedicated OCR model
-    # overruns 2048 tokens, and a local model can take minutes per page.
-    max_tokens = 2048
+    # Class-level so a subclass serving a different model can change them
+    # without restating the request: a local model can take minutes per page.
+    # A dense polytonic page is about 2,500 tokens before its boxes, and a
+    # model's reasoning counts toward the limit too. Only used tokens are billed.
+    max_tokens = 8192
     timeout_s = 120
 
     def __init__(

@@ -400,6 +400,7 @@ so the boundary cannot erode silently.
 | [ENGINE_ACCURACY.md](docs/ENGINE_ACCURACY.md) | Measured CER per engine and model |
 | [DOCUMENT_STRUCTURE.md](docs/DOCUMENT_STRUCTURE.md) | Paragraphs, hyphens, running heads |
 | [POLYTONIC_RECONSTRUCTION.md](docs/POLYTONIC_RECONSTRUCTION.md) | Diacritic-check feasibility study |
+| [MODEL_CHOICE.md](docs/MODEL_CHOICE.md) | Which vision model does which job, and what to measure next |
 | [VLM_COST_OPTIMIZATION.md](docs/VLM_COST_OPTIMIZATION.md) | Tuning VLM spend |
 | [RUNBOOK.md](docs/RUNBOOK.md) | Operational procedures |
 | [adr/](docs/adr/) | Architecture decision records |

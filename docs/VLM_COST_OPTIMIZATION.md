@@ -188,10 +188,9 @@ the number needed to measure it.
 
 ## 6. Smaller items
 
-- **`max_tokens: 2048` on output.** Reasonable for a page of text; output tokens
-  are usually priced higher than input, so don't raise it casually. Worth
-  measuring actual completion lengths — if pages come back at ~600 tokens, this
-  ceiling is fine as a safety bound.
+- **`max_tokens` on output.** Raised from 2,048 to 8,192 on 2026-12-28: a dense
+  polytonic page is about 2,500 tokens before its boxes, so the old limit could
+  cut it off. Only used tokens are billed. See [MODEL_CHOICE.md](MODEL_CHOICE.md).
 - **PNG vs JPEG.** The payload is base64 PNG. Tile count depends on *pixel
   dimensions*, not file size, so JPEG **does not reduce token cost** — only
   upload bandwidth and latency. Not a token lever; don't bother for cost.
