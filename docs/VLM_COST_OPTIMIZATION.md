@@ -133,7 +133,8 @@ often enough to matter — which §7 step 1 tells you.
 `detail` is an **OpenAI convention**. OpenRouter's multimodal documentation does
 not document `detail` support or normalization for non-OpenAI providers, and
 Gemini's own resolution control is a different parameter (`media_resolution` on
-Gemini 3.x). The default model here is `google/gemini-3.5-flash-lite`.
+Gemini 3.x). The default model was `google/gemini-3.5-flash-lite` until 2026-12-28, and is
+`anthropic/claude-sonnet-5.6` since.
 
 So one of two things is true, and both are problems:
 

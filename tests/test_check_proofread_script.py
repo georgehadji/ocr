@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -122,3 +123,14 @@ def test_nothing_is_sent_without_a_key(
 
     assert caught.value.code == 2
     assert "OMNIOCR_VLM_API_KEY" in capsys.readouterr().err
+
+
+def test_greek_can_be_printed_to_a_windows_pipe(
+    script: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pipe = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr(sys, "stdout", pipe)
+    monkeypatch.setattr(sys, "argv", ["check_proofread.py"])
+    with pytest.raises(SystemExit):
+        script.main()
+    print("ἡ πρώτη γραμμὴ", file=pipe, flush=True)

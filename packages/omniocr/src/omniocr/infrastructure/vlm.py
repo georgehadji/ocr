@@ -34,7 +34,8 @@ from omniocr.ports.interfaces import IOCREngine, RawPage
 # ``https://api.openai.com/v1`` fallback while still passing an OpenRouter
 # model id, so an unconfigured caller sent ``google/...`` to OpenAI.
 DEFAULT_API_URL = "https://openrouter.ai/api/v1"
-DEFAULT_MODEL = "google/gemini-3.5-flash-lite"
+# The most accurate of five measured page readers: see docs/MODEL_CHOICE.md.
+DEFAULT_MODEL = "anthropic/claude-sonnet-5.6"
 # Longest-edge cap for the image sent to the VLM. Ingest renders at
 # ``ingest.RENDER_DPI`` for box-grounded engines; the VLM bills per tile and
 # does not need that resolution. See docs/VLM_COST_OPTIMIZATION.md.
@@ -45,9 +46,8 @@ class VLMEngine(IOCREngine):
     """Optional cloud-API vision-language model adapter.
 
     Endpoint and model default to ``DEFAULT_API_URL`` / ``DEFAULT_MODEL``
-    (OpenRouter, Gemini Flash-Lite) — cheaper than full Flash, vision-capable,
-    adequate for deterministic extraction. The values live in those module
-    constants and are deliberately not restated here.
+    (OpenRouter). The values live in those module constants and are
+    deliberately not restated here.
 
     Requires an explicit ``api_key`` at construction time.
     The caller must check ``Settings.enable_vlm`` before wiring this adapter.

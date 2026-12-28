@@ -16,6 +16,7 @@ repository root; ``A,A`` is one model reading twice:
 from __future__ import annotations
 
 import argparse
+import io
 import os
 import sys
 import time
@@ -229,12 +230,15 @@ def _setup(value: str) -> tuple[str, str]:
 
 
 def main() -> int:
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        # Piped on Windows it is cp1252, and the first Greek line would end a paid run.
+        sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("setups", nargs="+", type=_setup, metavar="A,B")
     parser.add_argument("--url", default=DEFAULT_API_URL, help="default: %(default)s")
-    parser.add_argument("--fixtures", nargs="+", default=list(FIXTURES), choices=FIXTURES)
+    parser.add_argument("--fixtures", nargs="+", default=list(FIXTURES))
     parser.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
     parser.add_argument("--reasoning", help='effort of a reasoning model, e.g. "low"')
     parser.add_argument(

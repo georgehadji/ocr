@@ -13,28 +13,35 @@ to it. A default changes only after a measurement on this project's own pages.
 |---|---|---|
 | Find the lines, read them | Kraken + Tesseract, on this computer | Stays: only these give the boxes and the text of record (CLAUDE.md rule 1) |
 | Read a page with doubtful lines, locally | Unlimited-OCR-2 | Stays: measured, 0.072 CER on doubtful lines |
-| Read such a page through OpenRouter | `google/gemini-3.5-flash-lite` ($0.30 / $2.50) | **Never measured.** Candidates below |
+| Read such a page through OpenRouter | `anthropic/claude-sonnet-5.6` ($2 / $10) | Changed from `google/gemini-3.5-flash-lite`: fewest errors on average, at about 7 times the cost |
 | Proofread every line, `--proofread` | No default. Measured: `anthropic/claude-opus-5.6` ($4 / $20) with `google/gemini-4-neon` ($3 / $15) | Stays the recommended pair: at most 2 wrong agreed changes in 242 |
 | Rank dictionary suggestions | No model | No rerank model. See below |
 | Read the PDF | PyMuPDF, on this computer | No PDF engine. See below |
 
 ## What was changed
 
-The page reader's `max_tokens` went from 2,048 to 8,192. A dense polytonic page is about 2,500 tokens before
+The page reader's default model is now `anthropic/claude-sonnet-5.6`. About $0.03 a page instead of $0.004, only for
+pages with doubtful lines and only with `OMNIOCR_ENABLE_VLM`. Its reading stays a suggestion.
+
+Its `max_tokens` went from 2,048 to 8,192. A dense polytonic page is about 2,500 tokens before
 its boxes, and [reasoning counts toward the same limit][reasoning], so a full page could be cut off. Only used
 tokens are billed.
 
-## To measure next
+## Measured on 2026-12-28
 
-**Page reader.** Three public fixture pages per model, against the present default:
+**Page reader.** The three public scan fixtures, and two phone photos of another book (one modern page, one
+ancient) that are not in the repository. Means are over the pages that gave an answer:
 
-| Model | Price | Why |
-|---|---|---|
-| `google/gemini-3.5-flash-lite` | $0.30 / $2.50 | the present default |
-| `anthropic/claude-haiku-5.5` | $0.10 / $0.50 | cheaper and newer |
-| `openai/gpt-6-luna` | $0.10 / $0.50 | cheaper and newer |
-| `google/gemini-4-hydrogen` | $1.50 / $7.50 | newer family of the present default |
-| `anthropic/claude-sonnet-5.6` | $2 / $10 | half the price of Opus |
+| Model | Price | Pages read | Scans, CER / WER | Modern photo | Ancient photo | Cost a page |
+|---|---|---|---|---|---|---|
+| `anthropic/claude-sonnet-5.6` | $2 / $10 | 5 of 5 | **0.023 / 0.029** | **0.000 / 0.000** | 0.020 / 0.125 | $0.028 |
+| `google/gemini-4-hydrogen` | $1.50 / $7.50 | 5 of 5 | 0.032 / 0.063 | 0.005 / 0.029 | **0.019 / 0.118** | $0.033 |
+| `openai/gpt-6-luna` | $0.10 / $0.50 | 5 of 5 | 0.061 / 0.148 | 0.004 / 0.018 | 0.068 / 0.287 | $0.003 |
+| `google/gemini-3.5-flash-lite` (the old default) | $0.30 / $2.50 | 3 of 5 | 0.065 / 0.119 (2 pages) | connection lost | 0.917 / 0.978 | $0.004 |
+| `anthropic/claude-haiku-5.5` | $0.10 / $0.50 | 3 of 5 | 0.319 / 0.779 (1 page) | 0.015 / 0.041 | 0.081 / 0.265 | $0.001 |
+
+The old default returned an empty answer on one scan and stopped after 7 blocks on the ancient photo. The lost
+connection is not the model's fault. Haiku twice answered without the line boxes the program needs.
 
 ```bash
 python scripts/check_unlimited_ocr.py https://openrouter.ai/api/v1 --models \
@@ -42,18 +49,29 @@ python scripts/check_unlimited_ocr.py https://openrouter.ai/api/v1 --models \
   google/gemini-4-hydrogen anthropic/claude-sonnet-5.6
 ```
 
-**Proofreading.** Most of the money goes to Gemini's reasoning. In the measurement of 2026-12-27 it wrote about
-25,000 tokens a page and Opus about 3,300, so Gemini cost about $0.40 of the $0.52 a page. No effort is sent
-today, which means `medium` for both. `low` is the lowest that either accepts:
+**Proofreading at `low` effort.** The three scan fixtures; the first row is the earlier run at the default effort:
+
+| Pair and effort | Agreed changes | Not as the reference | Errors before → after | Planted errors restored | Disputed lines | Tokens in / out | Seconds a page |
+|---|---|---|---|---|---|---|---|
+| Opus 5.6 + `gemini-4-neon`, `medium` | 104 | 7 | 427 → 79 | 10 of 11 | 16 | 59,966 / 85,388 | 204 |
+| Opus 5.6 + `gemini-4-neon`, `low` | 115 | 10 | 427 → 44 | 11 of 11 | 8 | 59,966 / 31,784 | 95 |
+| Opus 5.6 + `gemini-4-hydrogen`, `low`, and the modern photo | 129 | 8 | 472 → 52 | 14 of 15 | 12 | 78,439 / 40,613 | 120 |
+
+At `low`, no differing change is clearly wrong and two are open: the two damaged letters of appendix A in
+[PROOFREAD_PLAN.md](PROOFREAD_PLAN.md) (`δυτικὰ`, `τὰ`). The others match the print, or correct one error of a line
+and leave another. So both pairs made at most 2 wrong changes, in 115 and in 129. That meets the plan's limit (1 in
+about 120, and less than half of the errors left) only if at least one of the two letters is an α.
+`low` wrote 63% fewer tokens than `medium` with the same pair. The effort is not sent by `--proofread` today, and it
+is part of the key of a stored answer: a new default would make every stored book be paid for again.
 
 ```bash
 python scripts/check_proofread.py --reasoning low --max-tokens 32000 --timeout 900 \
   anthropic/claude-opus-5.6,google/gemini-4-neon anthropic/claude-opus-5.6,google/gemini-4-hydrogen
 ```
 
-The limit to pass is the one in [PROOFREAD_PLAN.md](PROOFREAD_PLAN.md): at most 1 wrong change in about 120 agreed
-ones, and less than half of the OCR's errors left. The effort is part of the key of a stored answer: a new
-default would make every stored book be paid for again.
+Limits: five pages of two books, one run each. The transcriptions of the photos were made by Claude and checked by no
+person, and the references of the scans were corrected after readings by Claude. Both can favour the Claude models.
+The ancient photo was not scored in proofreading, nor the modern one with `gemini-4-neon`: connections were lost.
 
 ## Not used, and why
 
