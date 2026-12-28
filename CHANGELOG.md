@@ -26,6 +26,14 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
   answers. A button accepts the changes both readings agree on, for one page at a time; it skips every
   line the reviewer edited or accepted.
 
+### Changed — exported files no longer contain running heads and page numbers
+
+- Every format from the CLI, the server and cloud editions, and the review UI leaves them out. Before, only
+  `--drop-running-heads` did. `omniocr run --keep-running-heads` exports them as before.
+- The CLI and the review UI say how many lines were left out; `--json` gains `running_heads_dropped`.
+- A head is recognized because it repeats on nearby pages, so a single page keeps its head and loses only a
+  page number written like `— 7 —`.
+
 ### Changed — the cloud page reader's default model is Claude Sonnet 5.6
 
 - It was `google/gemini-3.5-flash-lite`, which failed on two of five measured pages (one was a lost connection)

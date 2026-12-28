@@ -331,3 +331,20 @@ def test_heads_are_marked_on_a_multi_column_page() -> None:
     assert two_column.paragraphs == ()
     marked = {line.id for line in two_column.lines if line.region_type == RegionType.RUNNING_HEAD}
     assert marked == {"p2-head"}
+
+
+def test_heads_go_from_a_document_no_assembler_marked() -> None:
+    """The default export has no paragraphs and no marks, only lines."""
+    doc = _book([(VERSO if n % 2 == 0 else RECTO, f"— {n} —") for n in range(6, 10)])
+
+    exported = without_running_heads(doc)
+
+    for page in exported.pages:
+        assert [line.id for line in page.lines] == [f"p{page.number}-body"]
+
+
+def test_a_single_page_loses_its_folio_but_keeps_its_head() -> None:
+    """Nothing on one page shows that its first line repeats: it may be a title."""
+    exported = without_running_heads(_book([(RECTO, "— 7 —")]))
+
+    assert [line.id for line in exported.pages[0].lines] == ["p1-head", "p1-body"]

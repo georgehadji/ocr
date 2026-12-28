@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import html
 import re
-from collections.abc import Container, Mapping, MutableMapping, Sequence
+from collections.abc import Callable, Container, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
@@ -32,6 +32,7 @@ from omniocr.domain.models import (
     DocumentPage,
     DocumentStructure,
     OCRBlock,
+    OCRLine,
     PageFailure,
     Script,
     Suggestion,
@@ -148,6 +149,31 @@ def build_review_document(
         for index, page in enumerate(document.pages)
     )
     return ReviewDocument(pages=review_pages)
+
+
+def reviewed_document(
+    review: ReviewDocument, final_text: Callable[[ReviewLine], str]
+) -> DocumentStructure:
+    """The reviewed pages as a document to export, with ``final_text`` for each line."""
+    return DocumentStructure(
+        pages=tuple(
+            DocumentPage(
+                number=page.number,
+                width=page.width,
+                height=page.height,
+                lines=tuple(
+                    OCRLine(
+                        id=line.line_id,
+                        text=final_text(line),
+                        confidence=Confidence(line.confidence),
+                        bbox=line.bbox,
+                    )
+                    for line in page.lines
+                ),
+            )
+            for page in review.pages
+        )
+    )
 
 
 def group_suggestions_by_reason(

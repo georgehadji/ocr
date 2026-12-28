@@ -101,13 +101,11 @@ def detect(
     the verso, title on the recto), so a true head matches only every second
     page. It is compared against all of a neighbour's edge slots, because the
     head and folio swap order between pages (a text layer may list the folio
-    first). Folios are also recognized by shape alone.
+    first). Folios are also recognized by shape alone, so a single page can
+    lose its folio but never its head, which nothing there shows to repeat.
     """
     results: dict[tuple[int, str], RegionType] = {}
     pages = document.pages
-    if len(pages) < 2:
-        return results
-
     for p, page in enumerate(pages):
         for slot_type, k in [("top", top_k), ("bottom", bottom_k)]:
             for i in range(k):
@@ -147,16 +145,24 @@ def detect(
 
 
 def without_running_heads(document: DocumentStructure) -> DocumentStructure:
-    """Drop the lines and paragraphs an assembler marked as running heads or folios.
+    """The document as it is exported: no running heads and no folios.
 
-    Opt-in, for a reading copy. The heads go from ``lines`` too, so no
-    exporter falls back to them on a page left with no paragraphs; body text
-    is never touched.
+    They belong to the printed page, not to the text. Call it last, on the
+    document about to be exported: recognition and review keep every line. It
+    finds the heads itself, so it does not need an assembled document. The heads
+    go from ``lines`` too, so no exporter falls back to them on a page left with
+    no paragraphs; body text is never touched.
     """
+    found = detect(document)
     pages = tuple(
         dataclasses.replace(
             page,
-            lines=tuple(line for line in page.lines if line.region_type != RegionType.RUNNING_HEAD),
+            lines=tuple(
+                line
+                for line in page.lines
+                if line.region_type != RegionType.RUNNING_HEAD
+                and (page.number, line.id) not in found
+            ),
             paragraphs=tuple(
                 para
                 for para in page.paragraphs

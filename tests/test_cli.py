@@ -428,7 +428,7 @@ def test_run_exports_the_assembled_document(tmp_path, monkeypatch) -> None:
     code = cli.main(["run", str(source), "--out", str(tmp_path / "out.txt"), "--structure"])
 
     assert code == cli.EXIT_OK
-    assert stub.exported_document is assembled
+    assert stub.exported_document == assembled
 
 
 def test_drop_running_heads_implies_structure_and_drops_them(tmp_path, monkeypatch) -> None:
@@ -456,6 +456,37 @@ def test_drop_running_heads_implies_structure_and_drops_them(tmp_path, monkeypat
     assert code == cli.EXIT_OK
     assert built_with == [True]
     assert [line.id for line in stub.exported_document.pages[0].lines] == ["b"]
+
+
+@pytest.mark.parametrize(
+    ("flags", "exported", "dropped"),
+    [([], ["b"], 1), (["--keep-running-heads"], ["b", "f"], 0)],
+)
+def test_running_heads_and_folios_are_left_out_unless_kept(
+    tmp_path, capsys, monkeypatch, flags, exported, dropped
+) -> None:
+    from omniocr.domain.result import Ok
+
+    source = tmp_path / "in.png"
+    source.write_bytes(b"fake-image")
+    stub = _StubOrchestrator([_page(1, lines=(_line("b", "body"), _line("f", "— 7 —")))], Ok(b"ok"))
+    built_with: list[bool] = []
+
+    def build(args, exporter):
+        built_with.append(args.structure)
+        return stub
+
+    monkeypatch.setattr(cli, "_build_pipeline", build)
+    monkeypatch.setattr(cli, "_build_exporter", lambda fmt, payload: object())
+
+    code = cli.main(["run", str(source), "--out", str(tmp_path / "o.txt"), "--json", *flags])
+
+    assert code == cli.EXIT_OK
+    assert built_with == [False]  # leaving heads out does not join paragraphs
+    assert [line.id for line in stub.exported_document.pages[0].lines] == exported
+    report = json.loads(capsys.readouterr().out)
+    assert report["running_heads_dropped"] == dropped
+    assert report["lines"] == 2  # what was recognized, not what was exported
 
 
 def test_run_fails_when_assembly_fails(tmp_path, capsys, monkeypatch) -> None:

@@ -9,6 +9,7 @@ from pathlib import Path
 from time import perf_counter
 
 from omniocr.application.pipeline import PipelineOrchestrator
+from omniocr.application.structure.running_heads import without_running_heads
 from omniocr.domain.models import TenantContext
 from omniocr.domain.result import Err
 from omniocr.infrastructure.config import Settings
@@ -133,7 +134,7 @@ def run_job(
             _LOG.warning("every page failed in %s; first: %s", upload.name, first.message)
             where = f" during {first.stage}" if first.stage else ""
             raise JobFailed(f"every page failed ({len(pages)}); first: {first.error_type}{where}")
-        exported = pipeline.export(result.value, context)
+        exported = pipeline.export(without_running_heads(result.value), context)
         if isinstance(exported, Err):
             _LOG.warning("job failed exporting %s: %s", upload.name, exported.error)
             raise JobFailed(f"export failed ({type(exported.error).__name__})")
