@@ -670,7 +670,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             return EXIT_USAGE
 
     if args.drop_running_heads:
-        # Heads are only known once the structure pass has marked them.
+        # Older than the default it asks for; it always joined paragraphs too.
         args.structure = True
 
     if args.out is None:
@@ -750,10 +750,13 @@ def _cmd_run(args: argparse.Namespace) -> int:
         print(f"structure assembly failed: {assembled.error}", file=sys.stderr)
         return EXIT_FAILURE
     document = assembled.value
-    if args.drop_running_heads:
+    dropped = 0
+    if not args.keep_running_heads:
         from omniocr.application.structure.running_heads import without_running_heads
 
+        recognized = sum(len(page.lines) for page in document.pages)
         document = without_running_heads(document)
+        dropped = recognized - sum(len(page.lines) for page in document.pages)
     exported = orchestrator.export(document, context)
     if isinstance(exported, Err):
         print(f"export failed: {exported.error}", file=sys.stderr)
@@ -798,6 +801,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 "pages": len(pages),
                 "lines": line_count,
                 "suggestions": suggestion_count,
+                "running_heads_dropped": dropped,
                 "failures": real_failures,
                 "empty_pages": empty_pages,
                 # Additive: absent when the run was not asked to proofread.
@@ -816,6 +820,11 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 f"{','.join(args.proofread_settings.proofread_models)} and open the same file in "
                 "the review UI."
             )
+    if dropped and not args.json:
+        print(
+            f"left out {dropped} running heads and page numbers (--keep-running-heads keeps them)",
+            file=sys.stderr,
+        )
     if empty_pages and not args.json:
         print(f"{len(empty_pages)} pages had no text: {empty_pages}", file=sys.stderr)
 
@@ -915,13 +924,19 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="reconstruct paragraphs, join hyphens, and mark running heads",
     )
-    run.add_argument(
-        "--drop-running-heads",
+    heads = run.add_mutually_exclusive_group()
+    heads.add_argument(
+        "--keep-running-heads",
         action="store_true",
         help=(
-            "leave detected running heads and folios out of the export, for a "
-            "reading copy (implies --structure; default: keep them, marked)"
+            "export running heads and page numbers too (default: leave them out; "
+            "a head is recognized because it repeats on nearby pages)"
         ),
+    )
+    heads.add_argument(
+        "--drop-running-heads",
+        action="store_true",
+        help="kept for older scripts: this is the default now, and the flag implies --structure",
     )
     run.add_argument(
         "--workers",

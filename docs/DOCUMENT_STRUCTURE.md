@@ -111,6 +111,11 @@ neighbours. Fuzzy-match each candidate against the same slot on adjacent pages
 with a ±4-character length tolerance to absorb OCR noise; classify as a running
 head at a match score ≥ 0.9.
 
+**Left out of the exported file (since 2026-12-28).** `without_running_heads` runs just before export in the
+CLI, the server and cloud worker, and the review UI, in every format. Recognition and review still hold every
+line, the CLI and the review UI say how many lines were left out, and `--keep-running-heads` exports them. The
+paragraph below describes the marking step, which is unchanged.
+
 **Mark, do not delete.** Set `region_type = RegionType.RUNNING_HEAD` and let
 each exporter decide — DOCX to a real Word header or dropped, ALTO retained as
 a region. Deleting recognized text in the pipeline would violate rule 1; the

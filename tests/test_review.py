@@ -30,6 +30,7 @@ from omniocr.infrastructure.review import (
     changed_words_html,
     group_suggestions_by_reason,
     pages_without_answers,
+    reviewed_document,
     scaled_box,
 )
 
@@ -582,3 +583,14 @@ def test_pages_without_answers_are_only_those_that_were_to_be_proofread() -> Non
         replace(_page(3), proofread=ProofreadReport(errors=("no stored answer",))),
     )
     assert pages_without_answers(build_review_document(DocumentStructure(pages=pages), [])) == [3]
+
+
+def test_the_reviewed_document_carries_the_final_text() -> None:
+    review = build_review_document(DocumentStructure(pages=(_page(3),)), [b""])
+
+    exported = reviewed_document(review, lambda line: line.text.upper())
+
+    page = exported.pages[0]
+    assert (page.number, page.width, page.height) == (3, 600, 800)
+    assert [line.text for line in page.lines] == ["ἙΛΛΗΝΙΚΆ", "LOW CONF TEXT"]
+    assert page.lines[0].bbox == BBox(10, 20, 300, 30)

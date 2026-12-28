@@ -31,6 +31,7 @@ from omniocr.application.proofreading import (
     PROOFREAD_NOT_TEXT,
     PROOFREAD_REASONS,
 )
+from omniocr.application.structure.running_heads import without_running_heads
 from omniocr.composition import create_ensemble_pipeline
 from omniocr.domain.models import (
     DocumentPage,
@@ -61,6 +62,7 @@ from omniocr.infrastructure.review import (
     persist_reviewed_lines,
     read_session,
     review_phase,
+    reviewed_document,
     scaled_box,
 )
 
@@ -803,11 +805,19 @@ if st.session_state.review_document is not None:
 
     ctx = TenantContext("desktop", "export", "desktop")
 
-    export_md = "\n\n".join(
-        f"## Page {p.number}\n\n" + "\n".join(_final_text(line_) for line_ in p.lines)
-        for p in doc.pages
+    full_doc = reviewed_document(doc, _final_text)
+    export_doc = without_running_heads(full_doc)
+    left_out = sum(len(p.lines) for p in full_doc.pages) - sum(
+        len(p.lines) for p in export_doc.pages
     )
-    export_txt = "\n".join(_final_text(line_) for p in doc.pages for line_ in p.lines)
+    if left_out:
+        st.sidebar.caption(f"Left out of the files: {left_out} running heads and page numbers")
+
+    export_md = "\n\n".join(
+        f"## Page {p.number}\n\n" + "\n".join(line_.text for line_ in p.lines)
+        for p in export_doc.pages
+    )
+    export_txt = "\n".join(line_.text for p in export_doc.pages for line_ in p.lines)
 
     base = Path(file_name).stem
     col_md, col_txt = st.sidebar.columns(2)
@@ -825,41 +835,13 @@ if st.session_state.review_document is not None:
         try:
             from omniocr.infrastructure.exporters import SearchablePdfExporter
 
-            # Reconstruct minimal DocumentStructure from ReviewDocument
-            from omniocr.domain.models import (
-                BBox,
-                Confidence,
-                DocumentPage as DP,
-                DocumentStructure as DS,
-                OCRLine,
-            )
-
-            pages_out = []
-            for rp in doc.pages:
-                lines_out = []
-                for rl in rp.lines:
-                    text = _final_text(rl)
-                    lines_out.append(
-                        OCRLine(
-                            id=rl.line_id,
-                            text=text,
-                            confidence=Confidence(rl.confidence),
-                            bbox=BBox(rl.bbox.x, rl.bbox.y, rl.bbox.w, rl.bbox.h),
-                        )
-                    )
-                pages_out.append(
-                    DP(number=rp.number, width=rp.width, height=rp.height, lines=tuple(lines_out))
-                )
-            export_doc = DS(pages=tuple(pages_out))
             # `create` says now that an image upload (or a missing Greek font)
             # cannot become a searchable PDF, instead of raising from `export`.
             created = SearchablePdfExporter.create(source_pdf=file_bytes)
             if isinstance(created, Err):
                 st.sidebar.error(str(created.error))
             else:
-                result = created.value.export(
-                    export_doc, TenantContext("desktop", "export", "desktop")
-                )
+                result = created.value.export(export_doc, ctx)
                 if isinstance(result, Err):
                     st.sidebar.error(str(result.error))
                 else:

@@ -141,7 +141,8 @@ omniocr run book.pdf --max-pages 5 --json
 | `--variants N` | `1` | Recognize each page from N differently binarized images and offer the word-level merge for review; each variant multiplies recognition time |
 | `--no-text-layer` | off | Recognize every PDF page, even where it has a usable embedded text layer |
 | `--structure` | off | Reconstruct paragraphs, join hyphens, mark running heads |
-| `--drop-running-heads` | off | Leave detected running heads and folios out of the export, for a reading copy (implies `--structure`) |
+| `--keep-running-heads` | off | Export running heads and page numbers too. By default they are left out, and the run says how many. A head is recognized because it repeats on nearby pages |
+| `--drop-running-heads` | off | Kept for older scripts: leaving them out is the default now. Implies `--structure` |
 | `--workers N` | `1` | Process N pages concurrently |
 | `--max-pages N` | all | Stop after N pages |
 | `--json` | off | One JSON document on stdout |
@@ -277,7 +278,8 @@ POST-CORRECT   NFC · diacritic validation · ligature and abbreviation expansio
      ↓
 ASSEMBLE       Paragraphs, hyphen joins, running heads, roles   (--structure)
      ↓
-EXPORT         TXT · Markdown · DOCX · searchable PDF · ALTO · PAGE-XML
+EXPORT         Running heads and page numbers left out
+               TXT · Markdown · DOCX · searchable PDF · ALTO · PAGE-XML
 ```
 
 Document structure recovery is opt-in and additive: paragraphs are a **view** over

@@ -418,3 +418,10 @@ def test_going_back_past_the_image_cache_does_not_fail() -> None:
     app.run()
     assert not app.exception
     assert len(app.session_state["decoded_images"]) == 20
+
+
+def test_the_files_leave_out_a_folio_and_say_so() -> None:
+    app = _app(edit_mode=False, text="— 7 —")
+
+    assert not app.exception
+    assert any("Left out of the files: 1 running" in c.value for c in app.sidebar.caption)

@@ -8,8 +8,11 @@ import pytest
 
 from omniocr.domain.errors import ExportError, IngestError
 from omniocr.domain.models import (
+    BBox,
+    Confidence,
     DocumentPage,
     DocumentStructure,
+    OCRLine,
     PageFailure,
     PipelineStage,
     TenantContext,
@@ -121,3 +124,24 @@ def test_a_run_with_some_good_pages_still_writes_its_result(tmp_path: Path) -> N
 
     assert out.read_bytes() == b"exported"
     assert not upload.exists()
+
+
+def test_the_exported_result_has_no_folio(tmp_path: Path) -> None:
+    def line(text: str, y: int) -> OCRLine:
+        return OCRLine(id=text, text=text, confidence=Confidence(90.0), bbox=BBox(0, y, 100, 20))
+
+    page = DocumentPage(number=1, width=100, height=100, lines=(line("body", 0), line("- 7 -", 50)))
+    exported: list[DocumentStructure] = []
+
+    class _Recording(_Pipeline):
+        def export(
+            self, document: DocumentStructure, context: TenantContext
+        ) -> Result[bytes, Exception]:
+            exported.append(document)
+            return super().export(document, context)
+
+    upload = tmp_path / "in.png"
+    upload.write_bytes(b"x")
+    run_job(upload, tmp_path / "out.md", _Recording((page,)), _CONTEXT)  # type: ignore[arg-type]
+
+    assert [line.text for line in exported[0].pages[0].lines] == ["body"]
