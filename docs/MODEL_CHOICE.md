@@ -49,6 +49,28 @@ python scripts/check_unlimited_ocr.py https://openrouter.ai/api/v1 --models \
   google/gemini-4-hydrogen anthropic/claude-sonnet-5.6
 ```
 
+**A larger image and a stricter prompt.** Both were tried with `anthropic/claude-sonnet-5.6`, and neither was adopted.
+The run asked for 25 readings and got 7: five uploads side by side were too much for the connection. So only two pages
+can be compared, one run each. Every difference from the reference was checked against the print:
+
+| Page | Longest edge 1,400 (today) | Longest edge 2,240 |
+|---|---|---|
+| `polytonic-scan-1` | no clear misreading, 5 letter-spaced words kept their spacing | 3 misread words |
+| `polytonic-scan-2` | none | 1 lost punctuation mark |
+
+The larger image is no better here, takes twice the upload (2.3 MB instead of 1.1 MB for a scan) and costs about 16%
+more. The stricter prompt (`faithful`) was read on one page only, the ancient photo at 2,240: every word matched the
+transcription, apart from the character used for the apostrophe. That says nothing yet about the prompt itself.
+
+**What the scores above hide.** The references of the scans leave out the running head and the page number, and a page
+reader returns them. That, the spacing of a dash, and which apostrophe character is used make up most of the counted
+errors. The readings differ from the print in a few words a page at most.
+
+```bash
+python scripts/check_unlimited_ocr.py https://openrouter.ai/api/v1 --models anthropic/claude-sonnet-5.6 \
+  --variants 1400:default 2240:default 2240:faithful 2240:default 2240:faithful --save Outputs/reader-variants
+```
+
 **Proofreading at `low` effort.** The three scan fixtures; the first row is the earlier run at the default effort:
 
 | Pair and effort | Agreed changes | Not as the reference | Errors before → after | Planted errors restored | Disputed lines | Tokens in / out | Seconds a page |
