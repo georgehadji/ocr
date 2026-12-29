@@ -526,8 +526,37 @@ A grainy page without a photo is still left to Tesseract, because blanking grain
 one fixture page and one drawn page with artificial grain.
 
 Limits: one book. The sizes in the code were chosen on these same 12 pages, and the model was trained on them, so another
-book will do worse. The reference was made by Claude and checked by no person. Text beside a photo's caption can come out
-in the wrong order (1 page of 12), and a few scraps of a photo can still be read as text.
+book will do worse. The reference was made by Claude and checked by no person. A few scraps of a photo can still be read
+as text. The order of text beside a photo's caption is the subject of the next section.
+
+## Update, 2026-12-29: reading order
+
+On the same book, about a third of the wrong words were read correctly but came out in the wrong place. Kraken's line
+order could put a caption, or one line of a column, in the middle of the text beside it. `kraken_lines.py` now orders the
+lines itself: each column is read to its end, and a column that starts lower, such as a caption, comes later. No line's
+own text changes for it. The whole book was read again with the book's own model:
+
+| Pages | Words | WER before | WER after |
+|---|---|---|---|
+| All 68 scored pages | 27,035 | 0.0255 (689 wrong) | 0.0240 (650 wrong) |
+| The 12 photo pages | 2,829 | 0.0728 | 0.0686 |
+| The 10 pages held out of the model's training | 4,811 | 0.0366 | 0.0368 |
+
+CER over all pages went from 0.0134 to 0.0120. The gain comes from a few pages: five account for 36 of the 39 words
+(29, 31, 36, 52 and 59). The largest loss was one word, on page 35. An ordinary one-column page gains nothing, which is
+why the held-out pages did not improve.
+
+Limits:
+
+- The two limits in the code were chosen on these same pages, so another book may gain less.
+- Verse in two columns that Kraken joins into one line is still mixed (pages 35 and 36).
+- Pages with a usable text layer in the PDF keep the order of that layer (pages 5 to 9).
+- Part of the order loss that is left is a matter of convention. The reference puts some captions after the paragraph
+  they interrupt; the output keeps them where they are printed (page 17).
+
+The slow tests in `tests/test_engine_accuracy.py` were run with this change and pass: 0.065 mean WER per page on the 12
+photo pages (0.068 before; the table counts all words together) and 0.045 mean CER on the three scan fixtures with the
+book's model. The default model still beats Tesseract on those fixtures.
 
 ## Reproducing
 
