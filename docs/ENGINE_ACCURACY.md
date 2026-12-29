@@ -506,6 +506,29 @@ Wikisource does not keep their printed form. A line counts as right when it occu
 page, which has no printed line breaks. The crops were judged by Claude, not by a person. The pages and the scoring
 script are not in the repository.
 
+## Update, 2026-12-29: pages with a printed photo
+
+`kraken.pageseg.segment` refuses a page with too many connected components and returns no lines. A photo printed in
+dots does that, so Tesseract read those pages alone. `infrastructure/kraken_lines.py` now takes the photo out of a copy
+of the page and asks Kraken again. Measured on a book of 74 scanned pages, 12 of them refused, with a Kraken model
+trained on that book:
+
+| The 12 pages, 2,829 words | CER | WER |
+|---|---|---|
+| Before: Tesseract alone | 0.128 | 0.351 |
+| After | 0.057 | 0.073 |
+| On line boxes from an earlier, longer set of rules | 0.051 | 0.063 |
+
+The other 62 pages came out the same, letter for letter. The second try costs about 5 s, and a refused page needs it
+once for the layout and once for recognition.
+
+A grainy page without a photo is still left to Tesseract, because blanking grain would lose print. That was checked on
+one fixture page and one drawn page with artificial grain.
+
+Limits: one book. The sizes in the code were chosen on these same 12 pages, and the model was trained on them, so another
+book will do worse. The reference was made by Claude and checked by no person. Text beside a photo's caption can come out
+in the wrong order (1 page of 12), and a few scraps of a photo can still be read as text.
+
 ## Reproducing
 
 Kraken runs at roughly 60–90 s per page per model on CPU, so all three models
