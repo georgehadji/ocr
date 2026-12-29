@@ -70,6 +70,8 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
   image. On the 12 photo pages of one book the wrong words fell from 35% to 7%.
 - Text beside a caption or another column is no longer cut in the middle. Each column is now read to its end
   instead of following Kraken's line order. On a book of 68 scored pages the wrong words fell from 689 to 650.
+- Verse printed in two columns is no longer mixed when Kraken joins both columns into one line. On the same
+  book the wrong words fell from 650 to 580, all on two pages.
 - The review UI no longer fails on going back to an early page after more than 20 pages were opened. Its
   image cache could drop the page it had just loaded.
 - An `OMNIOCR_VLM_API_KEY` that ends in a line break now works. Before, every call failed, and the error

@@ -7,7 +7,8 @@ copy without the photo. Only line boxes come from that copy: recognition reads
 the original image.
 
 Kraken's order can put a caption, or one line of a column, in the middle of the
-text beside it. ``_reading_order`` reads each column to its end instead.
+text beside it. ``_reading_order`` reads each column to its end instead. It can
+also run one line across two columns; ``_split_at_gutters`` cuts those first.
 
 The sizes are pixels at the 300 DPI this project renders at. They were measured
 on the 12 photo pages of one book (docs/ENGINE_ACCURACY.md).
@@ -17,6 +18,8 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from copy import copy
+from itertools import pairwise
 from typing import Any
 
 _LOG = logging.getLogger("omniocr.kraken")
@@ -35,6 +38,13 @@ _SPECKS_PER_MARK = 1.2  # print has far fewer specks than letters
 _MAX_PHOTO_SHARE = 0.6
 _SAME_COLUMN = 0.3  # of the narrower line's width; boxes next to a photo reach into it
 _GUTTER = 0.5  # of a line's height; a caption stood a full line height from the text
+_BLANK_BAND = 1.5  # of a line's height; sets a running head off from the columns under it
+# Justified print has blanks this wide too, so a blank is a gutter only when enough
+# other lines nearby start where it ends.
+_WIDE_BLANK = 1.0  # of the median line height, like the next two
+_SAME_START = 0.5
+_NEARBY = 6.0
+_LINES_THAT_AGREE = 3  # verse had 3 or more; a list to be read row by row had 2
 
 
 def segment_lines(image: Any) -> Any:
@@ -45,16 +55,66 @@ def segment_lines(image: Any) -> Any:
     if not getattr(found, "lines", found):
         found = _segment_around_photos(image, segment) or found
     if lines := getattr(found, "lines", None):
+        lines = _split_at_gutters(image, lines)
         found.lines = [lines[index] for index in _reading_order([line.bbox for line in lines])]
     return found
+
+
+def _split_at_gutters(image: Any, lines: Sequence[Any]) -> list[Any]:
+    """The lines, with each one that runs across two columns cut into its columns."""
+    if len(lines) <= _LINES_THAT_AGREE:
+        return list(lines)
+    import numpy as np
+
+    ink = np.asarray(image.convert("L")) == 0
+    boxes = [tuple(int(value) for value in line.bbox) for line in lines]
+    height = float(np.median([y1 - y0 for _, y0, _, y1 in boxes]))
+
+    def blanks(box: tuple[int, ...]) -> list[tuple[int, int]]:
+        x0, y0, x1, y1 = box
+        edge = (y1 - y0) // 6  # the lines above and below reach into the box
+        columns = np.flatnonzero(ink[y0 + edge : y1 - edge, x0:x1].sum(axis=0) > 1)
+        inked = [x0 + int(column) for column in columns]
+        return [(a + 1, b) for a, b in pairwise(inked) if b - a > _WIDE_BLANK * height]
+
+    found = [blanks(box) for box in boxes]
+    starts = [[box[0], *(end for _, end in gaps)] for box, gaps in zip(boxes, found, strict=True)]
+
+    def is_gutter(index: int, start: int, end: int) -> bool:
+        x0, y0, x1, y1 = boxes[index]
+        agreeing = sum(
+            other != index
+            and abs((box[1] + box[3]) - (y0 + y1)) / 2 <= _NEARBY * height
+            and any(abs(x - end) <= _SAME_START * height for x in starts[other])
+            for other, box in enumerate(boxes)
+        )
+        # A blank near the edge of the line sets off a speck, not a column.
+        return agreeing >= _LINES_THAT_AGREE and min(start - x0, x1 - end) >= 2 * height
+
+    pieces: list[Any] = []
+    for index, line in enumerate(lines):
+        x0, y0, x1, y1 = boxes[index]
+        gutters = [gap for gap in found[index] if is_gutter(index, *gap)]
+        if not gutters:
+            pieces.append(line)
+            continue
+        # Each piece keeps a quarter of the blank, so no letter's edge is lost.
+        margins = [(start, end, (end - start) // 4) for start, end in gutters]
+        lefts = [x0, *(end - margin for _, end, margin in margins)]
+        rights = [*(start + margin for start, _, margin in margins), x1]
+        for left, right in zip(lefts, rights, strict=True):
+            piece = copy(line)
+            piece.bbox = (left, y0, right, y1)
+            pieces.append(piece)
+    return pieces
 
 
 def _reading_order(boxes: Sequence[Sequence[int]]) -> list[int]:
     """Indices of ``(x0, y0, x1, y1)`` boxes, column by column.
 
     A line continues the open column it lies under. One that lies clear of all of them
-    opens a new column, and one that lies under several, such as a full-width line, ends
-    them. Columns come in the order they start, so a caption follows the text beside it.
+    opens a new column. One that lies under several, such as a full-width line, ends them,
+    and so does a blank band across the page. Columns come in the order they start, so a caption follows the text beside it.
     """
 
     def overlap(a: int, b: int) -> int:  # negative: the gap between them
@@ -82,6 +142,10 @@ def _reading_order(boxes: Sequence[Sequence[int]]) -> list[int]:
     done: list[list[int]] = []
     columns: list[list[int]] = []
     for line in (index for row in rows for index in sorted(row, key=lambda i: boxes[i][0])):
+        bottom = max((boxes[column[-1]][3] for column in columns), default=0)
+        if boxes[line][1] - bottom > _BLANK_BAND * height(line):
+            done += columns
+            columns = []
         above = [column for column in columns if under(line, column[-1])]
         if not above and columns:
             nearest = max(columns, key=lambda column: overlap(line, column[-1]))

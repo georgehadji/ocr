@@ -286,7 +286,7 @@ requires_book_model = pytest.mark.skipif(
 def test_the_book_model_reads_pages_it_was_not_trained_on() -> None:
     """The scan fixtures are pages of the model's book that were held out of its training.
 
-    Measured 2026-12-29: mean CER 0.045.
+    Measured 2026-12-29: mean CER 0.024, or 0.045 with the verse of one page still mixed.
     """
     from omniocr.infrastructure.kraken import KrakenEngine
 
@@ -301,7 +301,7 @@ def test_the_book_model_reads_pages_it_was_not_trained_on() -> None:
 
     mean = sum(cers) / len(cers)
     print(f"book model, held-out scans: mean CER {mean:.4f}, pages {[round(c, 4) for c in cers]}")
-    assert mean <= 0.06
+    assert mean <= 0.04
 
 
 @pytest.mark.slow
