@@ -266,3 +266,75 @@ def test_kraken_beats_tesseract_on_the_scan_corpus() -> None:
         f"over {len(kraken_cers)} scan fixture(s) — the default model no longer "
         f"earns its place in models/manifest.json"
     )
+
+
+# A model trained on one book, and that book's pages with photographs. Both stay on the
+# machine that has them: the book is not ours to publish. A folder of ``page-NN.png`` (the
+# preprocessed page) and ``page-NN.txt``; every checkout without them skips these tests.
+BOOK_MODEL = Path.home() / ".omniocr" / "models" / "polychroniadis-2026-12-29.mlmodel"
+PHOTO_PAGES = Path(__file__).parents[1] / "Texts for OCR" / "photo-pages"
+
+requires_book_model = pytest.mark.skipif(
+    not BOOK_MODEL.is_file() or importlib.util.find_spec("kraken") is None,
+    reason=f"needs Kraken and the local model {BOOK_MODEL.name}",
+)
+
+
+@pytest.mark.slow
+@requires_book_model
+@pytest.mark.skipif(not list_scan_ids(), reason="no scan-tier fixture in the corpus")
+def test_the_book_model_reads_pages_it_was_not_trained_on() -> None:
+    """The scan fixtures are pages of the model's book that were held out of its training.
+
+    Measured 2026-12-29: mean CER 0.045.
+    """
+    from omniocr.infrastructure.kraken import KrakenEngine
+
+    engine = KrakenEngine(BOOK_MODEL)
+    context = TenantContext(organization_id="test", user_id="test", subscription_tier="desktop")
+    cers: list[float] = []
+    for fixture_id in list_scan_ids():
+        result = engine.extract(_FixturePage(load_fixture_image_bytes(fixture_id)), context)
+        assert result.is_ok(), f"{fixture_id}: kraken failed: {result.error}"
+        text = _normalize(" ".join(block.text for block in result.value))
+        cers.append(character_error_rate(_normalize(load_fixture_ground_truth(fixture_id)), text))
+
+    mean = sum(cers) / len(cers)
+    print(f"book model, held-out scans: mean CER {mean:.4f}, pages {[round(c, 4) for c in cers]}")
+    assert mean <= 0.06
+
+
+@pytest.mark.slow
+@requires_book_model
+@pytest.mark.skipif(not any(PHOTO_PAGES.glob("*.png")), reason="needs the local photo pages")
+def test_the_book_model_reads_the_photo_pages_kraken_refuses() -> None:
+    """Kraken finds no line on these pages by itself (``infrastructure/kraken_lines.py``).
+
+    Measured 2026-12-29 on 12 pages: 0.07 of the words wrong, against 0.35 when Tesseract had
+    to read them alone. The model was trained on these pages, so this guards the line finding
+    and is no measure of the model.
+    """
+    from PIL import Image
+
+    from kraken.pageseg import segment
+
+    from omniocr.application.pipeline import InMemoryPage
+    from omniocr.infrastructure.kraken import KrakenEngine
+
+    engine = KrakenEngine(BOOK_MODEL)
+    context = TenantContext(organization_id="test", user_id="test", subscription_tier="desktop")
+    wers: dict[str, float] = {}
+    for path in sorted(PHOTO_PAGES.glob("*.png")):
+        image = Image.open(path)
+        assert not segment(image).lines, f"{path.name}: Kraken accepts it, so it tests nothing"
+        page = InMemoryPage(1, path.read_bytes(), image.width, image.height)
+        result = engine.extract(page, context)
+        assert result.is_ok(), f"{path.name}: kraken failed: {result.error}"
+        reference = _normalize(path.with_suffix(".txt").read_text(encoding="utf-8"))
+        text = _normalize(" ".join(block.text for block in result.value))
+        wers[path.stem] = word_error_rate(reference, text)
+
+    mean = sum(wers.values()) / len(wers)
+    print(f"photo pages: mean WER {mean:.4f}, pages { {k: round(v, 3) for k, v in wers.items()} }")
+    assert mean <= 0.10
+    assert max(wers.values()) <= 0.25, wers
