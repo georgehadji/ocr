@@ -15,6 +15,7 @@ from PIL import Image  # noqa: E402
 from omniocr.infrastructure.kraken_lines import (  # noqa: E402
     _reading_order,
     _segment_around_photos,
+    _split_at_gutters,
     segment_lines,
 )
 
@@ -118,3 +119,61 @@ def test_the_short_last_line_of_a_paragraph_stays_before_an_indented_one() -> No
 def test_no_lines_and_one_line_have_an_order() -> None:
     assert _order() == []
     assert _order((0, 0, 10, 10)) == [0]
+
+
+def _printed(*rows: list[tuple[int, int]]) -> tuple[Any, list[Any]]:
+    """A page with one line per row, inked over the given x ranges, and Kraken's boxes."""
+    page = np.full((60 * len(rows) + 60, 1400), 255, "uint8")
+    lines = []
+    for index, ranges in enumerate(rows):
+        top = 30 + 60 * index
+        for left, right in ranges:
+            page[top : top + 40, left:right] = 0
+        lines.append(_line(ranges[0][0], top, ranges[-1][1], top + 40))
+    return Image.fromarray(page).convert("1"), lines
+
+
+def test_a_line_across_two_columns_of_verse_is_cut_at_the_gutter() -> None:
+    image, lines = _printed(
+        [(100, 500), (700, 1200)],
+        [(100, 620), (704, 1100)],
+        [(100, 450)],
+        [(100, 560), (698, 1000)],
+        [(100, 400), (701, 900)],
+    )
+
+    pieces = _split_at_gutters(image, lines)
+
+    assert len(pieces) == 9
+    assert [piece.bbox[1] for piece in pieces] == [30, 30, 90, 90, 150, 210, 210, 270, 270]
+    assert pieces[2].bbox[2] > 620 and pieces[3].bbox[0] < 704  # no letter is cut
+    assert pieces[4] is lines[2]
+    order = _reading_order([piece.bbox for piece in pieces])
+    assert [pieces[i].bbox[0] < 600 for i in order] == [True] * 5 + [False] * 4
+
+
+def test_wide_blanks_that_do_not_line_up_leave_the_lines_whole() -> None:
+    image, lines = _printed(
+        [(100, 500), (560, 1200)],
+        [(100, 700), (760, 1200)],
+        [(100, 900), (960, 1200)],
+        [(100, 505), (565, 1200)],
+    )
+
+    assert _split_at_gutters(image, lines) == lines
+
+
+def test_a_short_list_of_titles_and_genres_stays_in_rows() -> None:
+    image, lines = _printed(*[[(100, 500), (700, 1200)]] * 3)
+
+    assert _split_at_gutters(image, lines) == lines
+
+
+def test_a_running_head_over_the_right_column_does_not_pull_it_forward() -> None:
+    head = (804, 154, 1263, 177)
+    left = [(391, y, 763, y + 35) for y in (312, 358, 403)]
+    right = [(1090, y, 1500, y + 35) for y in (316, 360, 405)]
+
+    boxes = [head, *right, *left]
+
+    assert [boxes[i] for i in _order(*boxes)] == [head, *left, *right]
