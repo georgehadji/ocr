@@ -142,6 +142,113 @@ def test_document_assembler_groups_paragraphs() -> None:
     assert p2.lines == (lines[1], lines[2])
 
 
+def _assembled(*rows: tuple[str, int, int, int, int]) -> list[str]:
+    lines = tuple(
+        OCRLine(id=f"l{i}", text=text, confidence=Confidence(1.0), bbox=BBox(x, y, w, h))
+        for i, (text, x, y, w, h) in enumerate(rows)
+    )
+    page = DocumentPage(number=1, width=1000, height=1000, lines=lines)
+    result = DocumentAssembler().assemble(
+        DocumentStructure(pages=(page,)), TenantContext("t1", "ws1", "u1")
+    )
+    assert isinstance(result, Ok)
+    return [paragraph.text for paragraph in result.value.pages[0].paragraphs]
+
+
+def test_a_caption_beside_the_text_does_not_cut_the_paragraph() -> None:
+    texts = _assembled(
+        ("the text runs across", 100, 100, 800, 40),
+        ("beside the photo it", 340, 145, 560, 40),
+        ("is narrow and it", 340, 190, 560, 40),
+        ("A view of the", 120, 160, 200, 26),
+        ("old church.", 150, 188, 140, 26),
+        ("goes on below", 100, 235, 800, 40),
+        ("to its end.", 100, 280, 800, 40),
+        ("A new paragraph.", 150, 325, 750, 40),
+    )
+    caption = texts.index("A view of the old church.")
+    assert texts[caption - 1].endswith("is narrow and it goes on below to its end.")
+    assert texts[caption + 1] == "A new paragraph."
+
+
+def test_a_photo_and_its_caption_do_not_cut_the_word_they_stand_in() -> None:
+    texts = _assembled(
+        ("the bodies of the apo-", 100, 100, 800, 40),
+        ("81", 300, 300, 60, 40),
+        ("A one-line caption.", 200, 600, 600, 28),
+        ("stles and more", 100, 645, 800, 40),
+        ("to the end", 100, 690, 800, 40),
+    )
+    assert texts == ["the bodies of the apostles and more to the end", "81", "A one-line caption."]
+
+
+def test_a_caption_after_a_finished_paragraph_does_not_join_the_next() -> None:
+    texts = _assembled(
+        ("prose across the page", 100, 100, 800, 40),
+        ("to its end.", 100, 145, 800, 40),
+        ("A caption.", 200, 600, 600, 28),
+        ("Another sentence", 100, 645, 800, 40),
+        ("goes on", 100, 690, 800, 40),
+    )
+    assert texts[0] == "prose across the page to its end."
+
+
+def test_a_second_column_of_small_verse_is_not_a_caption() -> None:
+    texts = _assembled(
+        ("prose across the page", 100, 100, 800, 40),
+        ("more prose of the page", 100, 145, 800, 40),
+        ("first verse", 100, 190, 200, 40),
+        ("second verse", 100, 235, 200, 40),
+        ("third verse", 340, 190, 300, 26),
+        ("fourth verse", 340, 235, 300, 26),
+        ("fifth verse", 340, 280, 300, 40),
+    )
+    assert texts[-3:] == ["third verse", "fourth verse", "fifth verse"]
+
+
+def test_a_ragged_edge_beside_a_photo_is_not_an_indent() -> None:
+    texts = _assembled(
+        ("text far", 100, 55, 800, 40),
+        ("above", 100, 100, 800, 40),
+        ("the photo runs", 342, 145, 558, 40),
+        ("on beside", 320, 190, 580, 40),
+        ("it to here.", 342, 235, 558, 40),
+        ("A new paragraph", 380, 280, 520, 40),
+        ("goes on", 320, 325, 580, 40),
+        ("and on", 342, 370, 558, 40),
+        ("below it", 100, 415, 800, 40),
+        ("to its end.", 100, 460, 800, 40),
+    )
+    assert texts == [
+        "text far above the photo runs on beside it to here.",
+        "A new paragraph goes on and on below it to its end.",
+    ]
+
+
+def test_specks_at_the_page_edge_do_not_join_the_text() -> None:
+    texts = _assembled(
+        ("text of the page", 100, 100, 800, 40),
+        ("to its end", 100, 145, 800, 40),
+        *(("1", 860 + 6 * i, 190 + 45 * i, 40 - 6 * i, 40) for i in range(4)),
+    )
+    assert texts[0] == "text of the page to its end"
+
+
+def test_each_speech_of_a_dialogue_starts_a_paragraph() -> None:
+    texts = _assembled(
+        ("prose across the page", 100, 100, 800, 40),
+        ("— A speech of one full line.", 160, 145, 740, 40),
+        ("— An answer that goes", 160, 190, 740, 40),
+        ("— as an aside — on", 100, 235, 800, 40),
+        ("to its end.", 100, 280, 800, 40),
+    )
+    assert texts == [
+        "prose across the page",
+        "— A speech of one full line.",
+        "— An answer that goes — as an aside — on to its end.",
+    ]
+
+
 def test_is_probably_multi_column_detects_two_clusters() -> None:
     conf = Confidence(1.0)
     left_col = [

@@ -26,7 +26,9 @@ class IndentRule:
         is_indented = current.bbox.x > page.left + 0.02 * column_width
         # Also ensure it is indented more than the previous line to differentiate from a block indent
         more_indented_than_prev = current.bbox.x > previous.bbox.x + 0.01 * column_width
-        return is_indented and more_indented_than_prev
+        # A one-line speech leaves the next speaker at the same indent
+        starts_speech = current.text.lstrip().startswith(("–", "—", "―"))
+        return is_indented and (more_indented_than_prev or starts_speech)
 
 
 class ShortLineRule:
