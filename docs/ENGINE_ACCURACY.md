@@ -549,7 +549,7 @@ why the held-out pages did not improve.
 Limits:
 
 - The two limits in the code were chosen on these same pages, so another book may gain less.
-- Verse in two columns that Kraken joins into one line is still mixed (pages 35 and 36).
+- Verse in two columns that Kraken joins into one line was still mixed (pages 35 and 36); see the next section.
 - Pages with a usable text layer in the PDF keep the order of that layer (pages 5 to 9).
 - Part of the order loss that is left is a matter of convention. The reference puts some captions after the paragraph
   they interrupt; the output keeps them where they are printed (page 17).
@@ -557,6 +557,32 @@ Limits:
 The slow tests in `tests/test_engine_accuracy.py` were run with this change and pass: 0.065 mean WER per page on the 12
 photo pages (0.068 before; the table counts all words together) and 0.045 mean CER on the three scan fixtures with the
 book's model. The default model still beats Tesseract on those fixtures.
+
+## Update, 2026-12-29: verse in two columns
+
+Kraken can run one line across two columns of verse, which mixed the stanzas on two pages of the same book.
+`kraken_lines.py` now cuts such a line at the blank between the columns, but only when at least three other lines nearby
+start where that blank ends. Justified print has blanks just as wide. A blank band across the page now also ends every
+open column, because a running head had pulled the right column in front of the left. The whole book was read again:
+
+| Pages | Words | Wrong before | Wrong after |
+|---|---|---|---|
+| All 68 scored pages | 27,035 | 650 (2.40%) | 580 (2.15%) |
+| Page 35 | 455 | 56 | 27 |
+| Page 36 | 460 | 46 | 5 |
+
+CER over all pages went from 0.0120 to 0.0093. The other 66 pages have the same number of wrong words as before.
+
+Limits:
+
+- The rule was built on these two pages, and no other page has such verse. How it does on another book is not known.
+- Page 35 was held out of the model's training but not of this rule, so the held-out figure (3.68% to 3.08%) improved
+  because of the page the rule was made for.
+- A list to be read row by row looks almost the same. On page 73 two other lines shared the start of the second column,
+  against three or more in the verse. A longer list of that kind would be read column by column.
+
+The three slow tests pass. The book's model now scores 0.024 mean CER on the three scan fixtures (0.045 before), one of
+which is page 35.
 
 ## Reproducing
 
