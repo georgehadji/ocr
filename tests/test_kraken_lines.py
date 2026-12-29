@@ -12,7 +12,11 @@ pytest.importorskip("scipy")
 
 from PIL import Image  # noqa: E402
 
-from omniocr.infrastructure.kraken_lines import _segment_around_photos, segment_lines  # noqa: E402
+from omniocr.infrastructure.kraken_lines import (  # noqa: E402
+    _reading_order,
+    _segment_around_photos,
+    segment_lines,
+)
 
 PHOTO = (300, 1000, 200, 1200)  # top, bottom, left, right
 ROWS = [60, 130, 200, 1100, 1170, 1240]
@@ -76,3 +80,41 @@ def test_kraken_finds_the_text_of_a_photo_page() -> None:
     assert len(lines) == len(ROWS)
     for row, line in zip(ROWS, lines, strict=True):
         assert line.bbox[1] <= row + 15 <= line.bbox[3]
+
+
+def _order(*boxes: tuple[int, int, int, int]) -> list[int]:
+    return _reading_order(boxes)
+
+
+def test_a_caption_beside_the_text_follows_it_instead_of_cutting_it() -> None:
+    text = [(960, y, 1650, y + 45) for y in range(645, 915, 45)]
+    caption = [(314, 780, 910, 810), (316, 812, 742, 840)]
+    before, after = (266, 600, 1656, 645), (263, 915, 1649, 960)
+
+    # Kraken's own order on such a page: one line of the text came after the caption.
+    boxes = [before, text[0], *text[2:], *caption, text[1], after]
+
+    assert [boxes[i] for i in _order(*boxes)] == [before, *text, *caption, after]
+
+
+def test_two_columns_are_read_one_after_the_other_and_a_row_from_left_to_right() -> None:
+    left = [(100, y, 600, y + 40) for y in (200, 245, 290)]
+    right = [(700, y, 1200, y + 40) for y in (196, 241, 286)]  # a little higher than the left
+    title = (100, 100, 1200, 140)
+
+    boxes = [title, right[0], left[0], right[1], left[1], right[2], left[2]]
+
+    assert [boxes[i] for i in _order(*boxes)] == [title, *left, *right]
+
+
+def test_the_short_last_line_of_a_paragraph_stays_before_an_indented_one() -> None:
+    # Page 69 of the measured book: the short line ends where the next one starts.
+    boxes = [(387, 1519, 1661, 1562), (279, 1581, 389, 1608), (387, 1595, 1661, 1654)]
+    follows = (276, 1650, 1661, 1695)
+
+    assert _order(*boxes, follows) == [0, 1, 2, 3]
+
+
+def test_no_lines_and_one_line_have_an_order() -> None:
+    assert _order() == []
+    assert _order((0, 0, 10, 10)) == [0]
