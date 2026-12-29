@@ -1,0 +1,131 @@
+"""Kraken's line finder, with a second try for pages that hold a photograph.
+
+A printed photo is thousands of dots. ``kraken.pageseg.segment`` counts more
+connected components than it accepts and returns no lines at all, so the whole
+page used to be read by Tesseract alone. The second try looks for lines on a
+copy without the photo. Only line boxes come from that copy: recognition reads
+the original image.
+
+The sizes are pixels at the 300 DPI this project renders at. They were measured
+on the 12 photo pages of one book (docs/ENGINE_ACCURACY.md).
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+_LOG = logging.getLogger("omniocr.kraken")
+
+_SPECK_AREA = 12  # a tonos is about 64 px
+_LETTER_HEIGHT, _LETTER_WIDTH = 150, 400  # a larger shape is a drawing, a frame or a photo
+_WINDOW = 61  # about one line of print
+_DOTS_PER_PIXEL = 0.0025  # about 9 specks in one window
+_PHOTO_SIDE = 300
+_PHOTO_DOTS_PER_PIXEL = 0.0045  # photos had 0.0049 or more, grain over print under 0.004
+_PHOTO_EDGE = 28  # keeps a caption printed against the photo
+_PIECE_WIDTH = 500  # a line of print is about 1,400
+_SPECKS_PER_MARK = 1.2  # print has far fewer specks than letters
+# Past this share the "photo" is more likely a page grainy all over, where
+# blanking it would lose the text. No lines then means Tesseract's layout.
+_MAX_PHOTO_SHARE = 0.6
+
+
+def segment_lines(image: Any) -> Any:
+    """Kraken's lines for a bi-level page; without the page's photos if it found none."""
+    from kraken.pageseg import segment
+
+    found = segment(image)
+    if getattr(found, "lines", found):
+        return found
+    return _segment_around_photos(image, segment) or found
+
+
+def _segment_around_photos(image: Any, segment: Any) -> Any | None:
+    """The lines outside the page's photos, or None when there is nothing to gain."""
+    if image.getextrema()[0]:  # no black pixel: a blank page
+        return None
+    import numpy as np
+    from PIL import Image
+    from scipy import ndimage
+
+    ink = np.asarray(image.convert("L")) == 0
+    labels, _ = ndimage.label(ink)
+    boxes = ndimage.find_objects(labels)
+    speck = np.bincount(labels.ravel()) < _SPECK_AREA
+    speck[0] = False
+    tall = np.array([rows.stop - rows.start >= _LETTER_HEIGHT for rows, _ in boxes])
+    wide = np.array([columns.stop - columns.start >= _LETTER_WIDTH for _, columns in boxes])
+    text = ink & ~(speck | np.r_[False, tall | wide])[labels]
+
+    # One pixel for each shape, so an area's sum is the number of shapes in it.
+    corners = np.array([(rows.start, columns.start) for rows, columns in boxes])
+    specks, marks = np.zeros(ink.shape, "float32"), np.zeros(ink.shape, "float32")
+    specks[tuple(corners[speck[1:]].T)] = 1
+    marks[tuple(corners[~speck[1:]].T)] = 1
+
+    dotted, _ = ndimage.label(ndimage.uniform_filter(specks, _WINDOW) > _DOTS_PER_PIXEL)
+    areas = [
+        (area, ndimage.binary_fill_holes(np.pad(dotted[area] == index, 1)))
+        for index, area in enumerate(ndimage.find_objects(dotted), 1)
+        if min(side.stop - side.start for side in area) > _PHOTO_SIDE
+    ]
+    # Grain over print is thinner than any photo, and blanking it would lose text. One
+    # area as thick as a photo is enough: the faint ones are then pieces of a photo too.
+    if not any(
+        specks[area][shape[1:-1, 1:-1]].mean() >= _PHOTO_DOTS_PER_PIXEL for area, shape in areas
+    ):
+        areas = []
+    if sum(float(shape.sum()) for _, shape in areas) > _MAX_PHOTO_SHARE * ink.size:
+        return None
+    for area, shape in areas:
+        text[area] &= ~(ndimage.distance_transform_edt(shape) > _PHOTO_EDGE)[1:-1, 1:-1]
+    photos = [area for area, _ in areas]
+    if not photos:  # a drawing whose strokes all touch is one large shape
+        photos = [box for box, drawing in zip(boxes, tall & wide, strict=True) if drawing]
+        for area in photos:
+            text[area] = False
+    if not photos:
+        return None
+
+    def is_text(line: Any) -> bool:
+        x0, y0, x1, y1 = (int(value) for value in line.bbox)
+        x, y = (x0 + x1) // 2, (y0 + y1) // 2
+        in_photo = any(
+            columns.start < x < columns.stop
+            and rows.start + _PHOTO_EDGE < y < rows.stop - _PHOTO_EDGE
+            and x1 - x0 < 0.9 * (columns.stop - columns.start)
+            for rows, columns in photos
+        )
+        # Only short pieces: a full line of print on grainy paper has many specks too.
+        specked = specks[y0:y1, x0:x1].sum() >= _SPECKS_PER_MARK * max(1, marks[y0:y1, x0:x1].sum())
+        return not in_photo and not (specked and x1 - x0 < _PIECE_WIDTH)
+
+    found = segment(Image.fromarray(np.where(text, 0, 255).astype("uint8")).convert("1"))
+    lines = [line for line in found.lines if is_text(line)]
+    # shortcut: Kraken's own reading order, so text beside a photo's caption can
+    # mix with it (1 page of 12); sort by column if such pages become common.
+    found.lines = [line for line in lines if not any(_inside(line.bbox, o.bbox) for o in lines)]
+    _LOG.info(
+        "kraken_lines_around_photos",
+        extra={"photos": len(photos), "lines": len(found.lines)},
+    )
+    return found if found.lines else None
+
+
+def _inside(inner: Any, outer: Any) -> bool:
+    """Whether most of ``inner`` lies in a larger ``outer`` box: a stray accent, not a line."""
+
+    def area(x0: int, y0: int, x1: int, y1: int) -> int:
+        return max(0, x1 - x0) * max(0, y1 - y0)
+
+    shared = area(
+        max(inner[0], outer[0]),
+        max(inner[1], outer[1]),
+        min(inner[2], outer[2]),
+        min(inner[3], outer[3]),
+    )
+    return area(*inner) < area(*outer) and shared > 0.6 * area(*inner)
+
+
+__all__ = ["segment_lines"]

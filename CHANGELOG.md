@@ -65,6 +65,9 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ### Fixed
 
+- Kraken now reads pages with a printed photo. It found no lines on them, so Tesseract read the whole page
+  alone. The lines are now looked for on a copy without the photo; recognition still reads the original
+  image. On the 12 photo pages of one book the wrong words fell from 35% to 7%.
 - The review UI no longer fails on going back to an early page after more than 20 pages were opened. Its
   image cache could drop the page it had just loaded.
 - An `OMNIOCR_VLM_API_KEY` that ends in a line break now works. Before, every call failed, and the error

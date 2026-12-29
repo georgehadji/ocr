@@ -23,6 +23,7 @@ from omniocr.domain.models import (
 )
 from omniocr.domain.result import Err, Ok, Result
 from omniocr.infrastructure.device import CPU, is_accelerator, select_device
+from omniocr.infrastructure.kraken_lines import segment_lines
 from omniocr.ports.interfaces import ILayoutAnalyzer, IOCREngine, RawPage
 
 _LOG = logging.getLogger("omniocr.kraken")
@@ -70,9 +71,7 @@ class KrakenLayoutAnalyzer(ILayoutAnalyzer):
         try:
             segmenter = self._segmenter
             if segmenter is None:
-                from kraken.pageseg import segment as kraken_segment
-
-                segmenter = kraken_segment
+                segmenter = segment_lines
 
             segmentation = segmenter(_open_bilevel(page.content))
             records = getattr(segmentation, "lines", segmentation)
@@ -209,10 +208,8 @@ class KrakenEngine(IOCREngine):
         self, page: RawPage, context: TenantContext
     ) -> Result[Sequence[OCRBlock], EngineError]:
         try:
-            from kraken import pageseg
-
             image = _open_bilevel(page.content)
-            segmentation = pageseg.segment(image)
+            segmentation = segment_lines(image)
             # An empty segmentation recognizes to an empty page: Ok(()) would
             # read as a healthy blank, not as the failure it is. Err lets the
             # pipeline log engine_failed and report the page if the other
