@@ -1,10 +1,13 @@
-"""Kraken's line finder, with a second try for pages that hold a photograph.
+"""Kraken's line finder, with a second try for photo pages and its own reading order.
 
 A printed photo is thousands of dots. ``kraken.pageseg.segment`` counts more
 connected components than it accepts and returns no lines at all, so the whole
 page used to be read by Tesseract alone. The second try looks for lines on a
 copy without the photo. Only line boxes come from that copy: recognition reads
 the original image.
+
+Kraken's order can put a caption, or one line of a column, in the middle of the
+text beside it. ``_reading_order`` reads each column to its end instead.
 
 The sizes are pixels at the 300 DPI this project renders at. They were measured
 on the 12 photo pages of one book (docs/ENGINE_ACCURACY.md).
@@ -13,6 +16,7 @@ on the 12 photo pages of one book (docs/ENGINE_ACCURACY.md).
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from typing import Any
 
 _LOG = logging.getLogger("omniocr.kraken")
@@ -29,6 +33,8 @@ _SPECKS_PER_MARK = 1.2  # print has far fewer specks than letters
 # Past this share the "photo" is more likely a page grainy all over, where
 # blanking it would lose the text. No lines then means Tesseract's layout.
 _MAX_PHOTO_SHARE = 0.6
+_SAME_COLUMN = 0.3  # of the narrower line's width; boxes next to a photo reach into it
+_GUTTER = 0.5  # of a line's height; a caption stood a full line height from the text
 
 
 def segment_lines(image: Any) -> Any:
@@ -36,9 +42,59 @@ def segment_lines(image: Any) -> Any:
     from kraken.pageseg import segment
 
     found = segment(image)
-    if getattr(found, "lines", found):
-        return found
-    return _segment_around_photos(image, segment) or found
+    if not getattr(found, "lines", found):
+        found = _segment_around_photos(image, segment) or found
+    if lines := getattr(found, "lines", None):
+        found.lines = [lines[index] for index in _reading_order([line.bbox for line in lines])]
+    return found
+
+
+def _reading_order(boxes: Sequence[Sequence[int]]) -> list[int]:
+    """Indices of ``(x0, y0, x1, y1)`` boxes, column by column.
+
+    A line continues the open column it lies under. One that lies clear of all of them
+    opens a new column, and one that lies under several, such as a full-width line, ends
+    them. Columns come in the order they start, so a caption follows the text beside it.
+    """
+
+    def overlap(a: int, b: int) -> int:  # negative: the gap between them
+        return min(boxes[a][2], boxes[b][2]) - max(boxes[a][0], boxes[b][0])
+
+    def height(index: int) -> int:
+        return boxes[index][3] - boxes[index][1]
+
+    def middle(index: int) -> float:
+        return (boxes[index][1] + boxes[index][3]) / 2
+
+    def under(line: int, above: int) -> bool:
+        narrower = min(boxes[i][2] - boxes[i][0] for i in (line, above))
+        return overlap(line, above) > _SAME_COLUMN * narrower
+
+    rows: list[list[int]] = []
+    for index in sorted(range(len(boxes)), key=middle):
+        first = rows[-1][0] if rows else index
+        same_row = middle(index) - middle(first) < 0.5 * min(height(index), height(first))
+        if rows and same_row:
+            rows[-1].append(index)
+        else:
+            rows.append([index])
+
+    done: list[list[int]] = []
+    columns: list[list[int]] = []
+    for line in (index for row in rows for index in sorted(row, key=lambda i: boxes[i][0])):
+        above = [column for column in columns if under(line, column[-1])]
+        if not above and columns:
+            nearest = max(columns, key=lambda column: overlap(line, column[-1]))
+            if overlap(line, nearest[-1]) > -_GUTTER * height(line):
+                above = [nearest]
+        if len(above) == 1:
+            above[0].append(line)
+            continue
+        if above:
+            done += columns
+            columns = []
+        columns.append([line])
+    return [index for column in done + columns for index in column]
 
 
 def _segment_around_photos(image: Any, segment: Any) -> Any | None:
@@ -103,8 +159,6 @@ def _segment_around_photos(image: Any, segment: Any) -> Any | None:
 
     found = segment(Image.fromarray(np.where(text, 0, 255).astype("uint8")).convert("1"))
     lines = [line for line in found.lines if is_text(line)]
-    # shortcut: Kraken's own reading order, so text beside a photo's caption can
-    # mix with it (1 page of 12); sort by column if such pages become common.
     found.lines = [line for line in lines if not any(_inside(line.bbox, o.bbox) for o in lines)]
     _LOG.info(
         "kraken_lines_around_photos",
