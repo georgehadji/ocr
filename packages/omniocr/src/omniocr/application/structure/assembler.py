@@ -6,9 +6,12 @@ from typing import Mapping
 from omniocr.application.structure.breaks import GapRule, IndentRule, ShortLineRule
 from omniocr.application.structure.geometry import (
     PageGeometry,
+    adjacent_groups,
     column_left_edge,
     column_right_edge,
+    interruption_end,
     is_probably_multi_column,
+    line_geometries,
     median_leading,
     median_line_height,
 )
@@ -111,12 +114,24 @@ class DocumentAssembler:
             # Step 2: Group lines into paragraphs
             grouped_paragraphs_lines: list[list[OCRLine]] = []
             current_group: list[OCRLine] = []
+            # A caption or speck inside the text waits for the paragraph it interrupts.
+            interruptions: list[list[OCRLine]] = []
+            resumed_at = 0
+            geometries = line_geometries(marked_lines, page_geom)
 
-            for line in marked_lines:
+            for index, line in enumerate(marked_lines):
+                if index < resumed_at:
+                    continue
+                if current_group and index != resumed_at:
+                    text_goes_on = interruption_end(marked_lines, index, page_geom)
+                    if text_goes_on > index:
+                        interruptions += adjacent_groups(marked_lines[index:text_goes_on])
+                        resumed_at = text_goes_on
+                        continue
                 if line.region_type == RegionType.RUNNING_HEAD:
                     if current_group:
-                        grouped_paragraphs_lines.append(current_group)
-                        current_group = []
+                        grouped_paragraphs_lines += [current_group, *interruptions]
+                        current_group, interruptions = [], []
                     # Running head is its own single-line paragraph
                     grouped_paragraphs_lines.append([line])
                 else:
@@ -125,16 +140,16 @@ class DocumentAssembler:
                     else:
                         prev_line = current_group[-1]
                         # Check break rules
-                        if any(
-                            rule.breaks_before(prev_line, line, page_geom)
+                        if index != resumed_at and any(
+                            rule.breaks_before(prev_line, line, geometries[index])
                             for rule in self.break_rules
                         ):
-                            grouped_paragraphs_lines.append(current_group)
-                            current_group = [line]
+                            grouped_paragraphs_lines += [current_group, *interruptions]
+                            current_group, interruptions = [line], []
                         else:
                             current_group.append(line)
             if current_group:
-                grouped_paragraphs_lines.append(current_group)
+                grouped_paragraphs_lines += [current_group, *interruptions]
 
             # Step 3: Reconstruct text, dehyphenate, and classify role for each paragraph
             assembled_paragraphs: list[OCRParagraph] = []

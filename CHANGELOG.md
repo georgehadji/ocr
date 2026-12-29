@@ -68,6 +68,13 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 - Kraken now reads pages with a printed photo. It found no lines on them, so Tesseract read the whole page
   alone. The lines are now looked for on a copy without the photo; recognition still reads the original
   image. On the 12 photo pages of one book the wrong words fell from 35% to 7%.
+- A photo no longer cuts a paragraph in two. Its caption, and specks read as text on it, now come after the
+  paragraph, as paragraphs of their own. This applies when the text visibly goes on below them: a full line
+  above, and below a line that starts at the left edge with a small letter.
+- Text beside a photo is no longer cut into false paragraphs where its left edge is ragged. Four or more such
+  lines in a row are measured against their own left edge instead of the page's.
+- In a dialogue, an indented line that begins with a dash now always starts a paragraph. The answer to a speech
+  of one full line used to be joined to it.
 - Text beside a caption or another column is no longer cut in the middle. Each column is now read to its end
   instead of following Kraken's line order. On a book of 68 scored pages the wrong words fell from 689 to 650.
 - Verse printed in two columns is no longer mixed when Kraken joins both columns into one line. On the same
