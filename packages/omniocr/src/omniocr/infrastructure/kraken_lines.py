@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 from copy import copy
+from itertools import pairwise
 from typing import Any
 
 _LOG = logging.getLogger("omniocr.kraken")
@@ -72,9 +73,9 @@ def _split_at_gutters(image: Any, lines: Sequence[Any]) -> list[Any]:
     def blanks(box: tuple[int, ...]) -> list[tuple[int, int]]:
         x0, y0, x1, y1 = box
         edge = (y1 - y0) // 6  # the lines above and below reach into the box
-        inked = np.flatnonzero(ink[y0 + edge : y1 - edge, x0:x1].sum(axis=0) > 1) + x0
-        wide = np.flatnonzero(np.diff(inked) > _WIDE_BLANK * height)
-        return [(int(inked[i]) + 1, int(inked[i + 1])) for i in wide]
+        columns = np.flatnonzero(ink[y0 + edge : y1 - edge, x0:x1].sum(axis=0) > 1)
+        inked = [x0 + int(column) for column in columns]
+        return [(a + 1, b) for a, b in pairwise(inked) if b - a > _WIDE_BLANK * height]
 
     found = [blanks(box) for box in boxes]
     starts = [[box[0], *(end for _, end in gaps)] for box, gaps in zip(boxes, found, strict=True)]
