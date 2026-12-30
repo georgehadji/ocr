@@ -72,6 +72,9 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ### Fixed
 
+- Kraken no longer cuts the lines of a noisy scan into strips. It took broken letters for small ones; the lines are now
+  looked for again with larger letters. On 52 such pages the wrong characters fell from 39% to 4%. An accent boxed a
+  second time inside its own line is no longer read twice.
 - Kraken now reads pages with a printed photo. It found no lines on them, so Tesseract read the whole page
   alone. The lines are now looked for on a copy without the photo; recognition still reads the original
   image. On the 12 photo pages of one book the wrong words fell from 35% to 7%.

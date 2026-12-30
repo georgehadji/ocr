@@ -10,6 +10,10 @@ Kraken's order can put a caption, or one line of a column, in the middle of the
 text beside it. ``_reading_order`` reads each column to its end instead. It can
 also run one line across two columns; ``_split_at_gutters`` cuts those first.
 
+On a noisy scan the letters are broken, so Kraken takes them for smaller than they
+are and cuts a line of print into overlapping strips. ``_segment`` then tries larger
+letter sizes. ``_without_scraps`` drops an accent boxed again inside its own line.
+
 The sizes are pixels at the 300 DPI this project renders at. They were measured
 on the 12 photo pages of one book (docs/ENGINE_ACCURACY.md).
 """
@@ -44,6 +48,12 @@ _BLANK_BAND = 1.5  # of a line's height; sets a running head off from the column
 _WIDE_BLANK = 1.0  # of the median line height, like the next two
 _SAME_START = 0.5
 _NEARBY = 6.0
+# Shares of a page's lines. Under the first, only scraps overlap whole lines, and larger
+# letters would join two lines of print. Pages cut into strips had up to 0.9.
+_STRIPS = 0.3
+_FEW_OVERLAP = 0.1
+_SCRAP_HEIGHT = 0.7  # of the median line; scraps had up to 0.60, print in a bad box 0.84
+_LARGER_LETTERS = (1.25, 1.5, 1.75, 2.0)  # of Kraken's estimate; past 2 it joins lines
 _LINES_THAT_AGREE = 3  # verse had 3 or more; a list to be read row by row had 2
 
 
@@ -51,13 +61,62 @@ def segment_lines(image: Any) -> Any:
     """Kraken's lines for a bi-level page; without the page's photos if it found none."""
     from kraken.pageseg import segment
 
-    found = segment(image)
+    found = _segment(image)
     if not getattr(found, "lines", found):
         found = _segment_around_photos(image, segment) or found
     if lines := getattr(found, "lines", None):
-        lines = _split_at_gutters(image, lines)
+        lines = _split_at_gutters(image, _without_scraps(lines))
         found.lines = [lines[index] for index in _reading_order([line.bbox for line in lines])]
     return found
+
+
+def _segment(image: Any) -> Any:
+    """Kraken's lines, found with larger letters if they overlap each other."""
+    import numpy as np
+    from kraken import pageseg
+
+    best = pageseg.segment(image)
+    overlapping = _overlapping([line.bbox for line in best.lines])
+    if overlapping <= _STRIPS:
+        return best
+    scale = pageseg.estimate_scale((np.asarray(image.convert("L")) == 0).astype("uint8"))
+    chosen = 1.0
+    for factor in _LARGER_LETTERS:
+        found = pageseg.segment(image, scale=scale * factor)
+        share = _overlapping([line.bbox for line in found.lines])
+        if found.lines and share < overlapping:
+            best, overlapping, chosen = found, share, factor
+        if overlapping <= _FEW_OVERLAP:
+            break
+    _LOG.info("kraken_lines_larger_letters", extra={"factor": chosen, "lines": len(best.lines)})
+    return best
+
+
+def _overlapping(boxes: Sequence[Sequence[int]]) -> float:
+    """The share of boxes that overlap another by more than half the height of the flatter one."""
+    if not boxes:
+        return 0.0
+    import numpy as np
+
+    x0, y0, x1, y1 = np.array(boxes, dtype=float).T
+    wide = np.minimum.outer(x1, x1) - np.maximum.outer(x0, x0)
+    high = np.minimum.outer(y1, y1) - np.maximum.outer(y0, y0)
+    covered = (wide > 0) & (high > 0.5 * np.minimum.outer(y1 - y0, y1 - y0))
+    np.fill_diagonal(covered, False)
+    return float(covered.any(axis=1).mean())
+
+
+def _without_scraps(lines: Sequence[Any]) -> list[Any]:
+    """The lines, without the low boxes that lie inside another line and repeat its ink."""
+    import numpy as np
+
+    low = _SCRAP_HEIGHT * float(np.median([line.bbox[3] - line.bbox[1] for line in lines]))
+    return [
+        line
+        for line in lines
+        if line.bbox[3] - line.bbox[1] >= low
+        or not any(_inside(line.bbox, other.bbox) for other in lines)
+    ]
 
 
 def _split_at_gutters(image: Any, lines: Sequence[Any]) -> list[Any]:
