@@ -190,7 +190,7 @@ def test_shipped_manifest_declares_exactly_one_kraken_default() -> None:
     defaults = [e for e in manifest.all() if e.engine == "kraken" and e.default]
 
     assert len(defaults) == 1, f"expected one default, found {[e.name for e in defaults]}"
-    assert defaults[0].name == "greek-german_serifs_bsb10234118.mlmodel"
+    assert defaults[0].name == "greek-polytonic_multibook.mlmodel"
 
 
 def _models_dir(tmp_path: Path, names: list[str], default: str | None) -> Path:

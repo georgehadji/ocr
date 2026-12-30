@@ -10,13 +10,52 @@ reviewed manifest with its engine, model name, source/license, and SHA-256 hash.
 | `greek-english_porson_sophoclesplaysa05campgoog.mlmodel` | Kraken | AjaxMultiCommentary/OCR-kraken-models | CC-BY-4.0 | 17 MB |
 | `greek-german_serifs_sophokle1v3soph.mlmodel` | Kraken | AjaxMultiCommentary/OCR-kraken-models | CC-BY-4.0 | 18 MB |
 | `greek-german_serifs_bsb10234118.mlmodel` | Kraken | AjaxMultiCommentary/OCR-kraken-models | CC-BY-4.0 | 18 MB |
+| `greek-polytonic_multibook.mlmodel` (default) | Kraken | this project | CC-BY-SA-4.0 | 18 MB |
 
-These are the Ciaconna-family models described in arXiv 2110.06817, trained on
-the Pogretra dataset for polytonic/ancient Greek print. All three are validated
+The first three are the Ciaconna-family models described in arXiv 2110.06817, trained on
+the Pogretra dataset for polytonic/ancient Greek print. All four are validated
 by their SHA-256 hashes in `manifest.json`.
 
 The shared core exposes `sha256_file()` and `verify_model_hash()` for adapters
 and CI to validate artifacts before recognition.
+
+## The default model, `greek-polytonic_multibook.mlmodel`
+
+Fine-tuned from `greek-german_serifs_sophokle1v3soph.mlmodel` (AjaxMultiCommentary, CC-BY-4.0). The training
+data is 9,280 printed lines from 20 books: page images from Wikimedia Commons, text from the proofread pages
+of Wikisource (CC-BY-SA-4.0, by the Wikisource contributors). The model is shared under CC-BY-SA-4.0 for that reason.
+Results are in `docs/ENGINE_ACCURACY.md`.
+
+Trained on (file names on Wikimedia Commons or Wikisource):
+
+- Athides Aurai Georgios Vizyinos
+- Manussos
+- Ελεγεία και Σάτιρες
+- The New Testament in the Original Greek (1894)
+- Βίοι Πελοποννησίων ανδρών
+- Περί νομίσματος και της κτητικής δυνάμεως των πολύτιμων μετάλλων κατά τους βυζαντινούς χρόνους
+- Σύνταγμα της Κρητικής Πολιτείας 1907
+- Τα ψηλά βουνά, 1918
+- Ημερολόγιο Σκόκου (1886)
+- Γεωργίου X. Ζαλοκώστα Τα άπαντα
+- Η εθνική ημών μουσική
+- Διήγησις ακριβής όπως εβαπτίσθη το των Ρώσσων Έθνος
+- Διονύσου Διθύραμβοι
+- Η βιογραφία του στρατηγού Γεωργίου Καραϊσκάκη
+- Συριανά Αφηγήματα, Εμμανουήλ Ροΐδου
+- Ελληνομνήμων Αρ.1 (1843)
+- Aeschylus (Smyth 1926) v2
+- Ésope - Fables - Émile Chambry
+- Μελέτη 1 (1912)
+- Περί του Ανατολικού ζητήματος Δημήτριος Αινιάν
+
+Kept out of the training, for testing:
+
+- Λόγια της πλώρης (1924)
+- Η Α. Θ. Παναγιότης ο Άνθιμος ο Ζ. εν Καλύμνω
+- Apollonii Rhodii Argonautica (1900)
+- Ο Κόδρος
+- Το ποιητικόν έργο του Κ. Π. Καβάφη
 
 ## Getting the files
 

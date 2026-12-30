@@ -1,6 +1,6 @@
 """Per-document model selection (ENHANCEMENT_PLAN A6).
 
-The three bundled Kraken models span **0.038 to 0.264 CER on the same page** —
+The three Ciaconna Kraken models in ``models/`` span **0.038 to 0.264 CER on the same page** —
 a 7x spread — and selection is a fixed manifest default. A book set in a Porson
 face silently gets a model measured on Didot. After A2 there will be a dozen
 fine-tuned models and the problem gets worse, not better: more models means
