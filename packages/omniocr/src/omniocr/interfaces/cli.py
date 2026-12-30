@@ -324,7 +324,7 @@ def _bakeoff_model(args: argparse.Namespace, document: bytes) -> str:
     """Probe every bundled Kraken model on the first page and keep the best.
 
     ENHANCEMENT_PLAN A6. The manifest declares one default for every document,
-    but the three bundled models span 0.038 to 0.264 CER on a single page — a
+    but three of the bundled models span 0.038 to 0.264 CER on a single page — a
     7x spread driven purely by how well each model's training typeface matches
     the book. A Porson-face volume silently gets a model measured on Didot.
 

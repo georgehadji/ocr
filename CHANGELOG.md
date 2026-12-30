@@ -8,6 +8,13 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ## [Unreleased]
 
+### Changed — a new default Kraken model, trained on 20 books
+
+- `greek-polytonic_multibook.mlmodel` replaces `greek-german_serifs_bsb10234118.mlmodel`. On 37 pages of five books it was
+  not trained on, wrong characters fall from 11.1% to 4.5% and wrong words from 42.1% to 17.1%.
+- Its licence is CC-BY-SA-4.0, because its training text comes from Wikisource. The older models stay available with `--model`.
+- After updating, run `git lfs pull` to get the file.
+
 ### Added — `omniocr run --proofread`
 
 - Two vision models, or one reading twice, compare every line with the print. Corrections both make are

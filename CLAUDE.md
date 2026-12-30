@@ -87,7 +87,7 @@ Kraken — the default recognizer — comes from PyPI, not a repo here.
 2. **Kraken with the right model is the accuracy driver** for polytonic/ancient/Byzantine
    print; Tesseract is the fast baseline and the source of word boxes for searchable PDFs.
    Don't rely on Tesseract alone for the harder varieties. **The model matters more than the
-   engine**: measured on real target material, the three bundled Kraken models span
+   engine**: on one page of real target material, the three older Kraken models span
    0.038–0.264 CER while Tesseract sits at 0.056 — so the wrong Kraken model is far worse
    than Tesseract, and the right one is better. Never select a model by filename order; the
    default is declared in `models/manifest.json`. See `docs/ENGINE_ACCURACY.md`.

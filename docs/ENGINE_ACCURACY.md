@@ -19,7 +19,7 @@ confound.
 
 | Engine / model | CER | Notes |
 |---|---|---|
-| **kraken `greek-german_serifs_bsb10234118`** | **0.038** | manifest default |
+| **kraken `greek-german_serifs_bsb10234118`** | **0.038** | manifest default until 2026-12-30 |
 | tesseract `grc` | 0.056 | |
 | kraken `greek-german_serifs_sophokle1v3soph` | 0.147 | |
 | kraken `greek-english_porson_sophoclesplaysa05campgoog` | 0.264 | was the default, by filename |
@@ -106,7 +106,7 @@ accuracy claim.
 | `polytonic-scan-3` | **0.0780** | 0.1065 | **0.2562** | 0.4194 |
 | **mean** | **0.1262** | 0.1428 | **0.3227** | 0.4452 |
 
-Kraken is the manifest default `greek-german_serifs_bsb10234118`; Tesseract is
+Kraken is the manifest default of that time, `greek-german_serifs_bsb10234118`; Tesseract is
 `grc`. Both were run through the pipeline path, per the limitation noted above.
 
 ### What this changes
@@ -364,7 +364,7 @@ pages:
 |---|---|---|
 | Tesseract alone | 0.1055 | 0.3446 |
 | ensemble + `porson` | 0.1227 | 0.3743 |
-| ensemble + `bsb10234118` (manifest default) | 0.0872 | 0.2755 |
+| ensemble + `bsb10234118` (manifest default until 2026-12-30) | 0.0872 | 0.2755 |
 | ensemble + `sophokle1v3soph` | 0.0775 | 0.2398 |
 
 `sophokle1v3soph` beats the manifest default on all three pages. This disagrees with the ranking
@@ -583,6 +583,44 @@ Limits:
 
 The three slow tests pass. The book's model now scores 0.024 mean CER on the three scan fixtures (0.045 before), one of
 which is page 35.
+
+## Update, 2026-12-30: one model for many books, now the default
+
+`greek-polytonic_multibook.mlmodel` is `sophokle1v3soph` fine-tuned on 9,280 printed lines of 20 books, with
+transcriptions from Wikisource (`models/README.md` lists the books). It replaces `bsb10234118` as the manifest default.
+None of the measurements below uses a book it was trained on.
+
+**Whole pages, through the pipeline** (Kraken and Tesseract `grc`):
+
+| Pages | CER before → after | WER before → after |
+|---|---|---|
+| Λόγια της πλώρης (8) | 0.075 → 0.036 | 0.330 → 0.173 |
+| Η Α. Θ. Παναγιότης ο Άνθιμος ο Ζ. εν Καλύμνω (7) | 0.119 → 0.022 | 0.499 → 0.136 |
+| Apollonii Rhodii Argonautica (8) | 0.077 → 0.059 | 0.266 → 0.179 |
+| Ο Κόδρος (8) | 0.112 → 0.009 | 0.443 → 0.048 |
+| Κ. Π. Καβάφης (6) | 0.196 → 0.087 | 0.619 → 0.266 |
+| **These 37 pages** | **0.111 → 0.045** | **0.421 → 0.171** |
+| The three scan fixtures (mean) | 0.064 → 0.026 | 0.251 → 0.078 |
+
+Of the 40 pages read, it was better on 39 and equal on one. Three title pages with fewer than 100 characters are left out
+of the table because neither model reads them (CER above 0.47); it was better on those too.
+
+**Kraken alone, on 945 lines of the same five books:**
+
+| Model | CER | WER |
+|---|---|---|
+| **`greek-polytonic_multibook`** | **0.015** | **0.077** |
+| `sophokle1v3soph` | 0.074 | 0.301 |
+| `bsb10234118` | 0.097 | 0.374 |
+| `porson` | 0.261 | 0.609 |
+
+A model made for one book is still better on that book: on 490 held-out lines of the fixtures' book, this model scores
+0.019 and the book's own model 0.011. `porson` is still better on the Argonautica (0.013 against 0.019).
+
+Limits: the 945 lines are those an older Kraken model could match to the transcription, so they are easier than average.
+The page scores include the running heads and notes that a transcription may leave out, which counts against both models. The books are
+mostly 19th and early 20th century; Byzantine typefaces with ligatures were not measured. The scan fixtures scored 0.087
+in November; their reference text and the pipeline have both been corrected since.
 
 ## Reproducing
 

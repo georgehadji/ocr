@@ -50,6 +50,7 @@ Verified against PyPI package metadata on 2026-08-28.
 | Kraken `>=6.0` | Apache-2.0 | Notice + attribution. |
 | Tesseract / pytesseract | Apache-2.0 | Notice + attribution. |
 | Kraken models (3 × Ciaconna family, `models/manifest.json`) | CC-BY-4.0 | **Attribution required and currently missing.** Commercial use is permitted. Credit AjaxMultiCommentary and arXiv 2110.06817 in `NOTICE` and in the product's About screen. |
+| Default Kraken model (`greek-polytonic_multibook.mlmodel`) | CC-BY-SA-4.0 | Commercial use is permitted. Credit AjaxMultiCommentary, Wikimedia Commons and the Wikisource contributors; share changed versions of the model under the same licence. |
 | opencv-python-headless | Apache-2.0 | Notice. |
 | Pillow | MIT-CMU | Notice. |
 | python-docx | MIT | Notice. |

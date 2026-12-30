@@ -239,6 +239,9 @@ def test_kraken_beats_tesseract_on_the_scan_corpus() -> None:
     to exclude scan-2 to stay green, and excluding the page that disagrees is
     how a suite starts asserting what we wish were true. The claim in
     CLAUDE.md rule 2 is about the corpus, so the gate is too.
+
+    Measured 2026-12-30 with the default greek-polytonic_multibook: Kraken 0.0220, 0.0352
+    and 0.0215. It wins every page.
     """
     from omniocr.infrastructure.kraken import KrakenEngine
     from omniocr.infrastructure.model_manifest import MANIFEST_PATH, MODELS_DIR, ModelManifest

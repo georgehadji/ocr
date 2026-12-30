@@ -59,4 +59,4 @@ def test_ensemble_pipeline_resolves_an_empty_model_path_to_the_manifest_default(
     create_ensemble_pipeline(tesseract_language="grc", kraken_model_path="")
 
     assert seen == [resolve_kraken_model()]
-    assert seen[0].endswith("greek-german_serifs_bsb10234118.mlmodel")
+    assert seen[0].endswith("greek-polytonic_multibook.mlmodel")
