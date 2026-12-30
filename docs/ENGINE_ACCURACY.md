@@ -622,6 +622,37 @@ The page scores include the running heads and notes that a transcription may lea
 mostly 19th and early 20th century; Byzantine typefaces with ligatures were not measured. The scan fixtures scored 0.087
 in November; their reference text and the pipeline have both been corrected since.
 
+## Update, 2026-12-30: line finding on noisy scans
+
+On a noisy scan the letters are broken into pieces. Kraken then takes the letters for smaller than they are and cuts one
+line of print into overlapping strips, each read as a line of its own. `kraken_lines.py` now does two things:
+
+- If more than 30% of the lines overlap, it looks again with letters 1.25, 1.5, 1.75 and 2 times as large, and stops at
+  the first size where at most 10% do.
+- It drops a low box that lies inside another line. Such a box is an accent or a speck, read a second time.
+
+Measured on 533 pages of 25 books from Wikisource, with the default Kraken model alone:
+
+| Pages | CER before → after | WER before → after | Better / worse |
+|---|---|---|---|
+| Cut into strips (52) | 0.394 → 0.043 | 0.659 → 0.154 | 51 / 1 |
+| Only scraps (88) | 0.076 → 0.070 | 0.189 → 0.179 | 77 / 2 |
+
+The first row leaves out pages with fewer than 300 characters and one book whose transcriptions do not match its pages; there
+21 of 22 pages got better. Every other page gives the same lines as before, and so do the three scan fixtures and the 12 photo pages.
+
+Through the pipeline with Tesseract, the mean CER of six such pages went from 0.547 to 0.036. On six pages of the Καβάφης
+edition, which the model was not trained on, it went from 0.082 to 0.063.
+
+Limits:
+
+- 20 of the 25 books, and all the worst pages, were in the model's training. That flatters both columns. The gain is what counts.
+- The two limits were chosen on these pages. 55 of the pages with strips were not used for the first choice, and 53 of them improved.
+- One page got clearly worse (0.044 to 0.161): dirt along its edge stretches the boxes and joins two lines.
+- A page with strips takes about 5 s longer each time its lines are found, which is twice a page. A scan of 3,840 x 5,850
+  pixels takes up to a minute longer.
+- Scans about 500 pixels wide are still refused by Kraken and left to Tesseract.
+
 ## Reproducing
 
 Kraken runs at roughly 60–90 s per page per model on CPU, so all three models

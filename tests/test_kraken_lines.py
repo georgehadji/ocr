@@ -16,6 +16,7 @@ from omniocr.infrastructure.kraken_lines import (  # noqa: E402
     _reading_order,
     _segment_around_photos,
     _split_at_gutters,
+    _without_scraps,
     segment_lines,
 )
 
@@ -81,6 +82,45 @@ def test_kraken_finds_the_text_of_a_photo_page() -> None:
     assert len(lines) == len(ROWS)
     for row, line in zip(ROWS, lines, strict=True):
         assert line.bbox[1] <= row + 15 <= line.bbox[3]
+
+
+STRIPS = [_line(100, 60 + step, 1300, 90 + step) for step in (0, 10, 70, 80)]
+WHOLE = [_line(100, 60, 1300, 100), _line(100, 130, 1300, 170)]
+
+
+@pytest.mark.parametrize(
+    ("answers", "chosen", "calls"),
+    [
+        ([WHOLE], 0, 1),  # a clean page is not tried again
+        ([STRIPS, STRIPS, WHOLE], 2, 3),  # stops at the first size without strips
+        ([STRIPS, [], STRIPS, [*STRIPS[:2], WHOLE[1]], STRIPS], 3, 5),  # else the fewest
+    ],
+)
+def test_overlapping_strips_are_looked_for_again_with_larger_letters(
+    monkeypatch: pytest.MonkeyPatch, answers: list[list[Any]], chosen: int, calls: int
+) -> None:
+    pageseg = pytest.importorskip("kraken.pageseg")
+    scales: list[float | None] = []
+
+    def segment(image: Any, scale: float | None = None) -> Any:
+        scales.append(scale)
+        return SimpleNamespace(lines=answers[len(scales) - 1])
+
+    monkeypatch.setattr(pageseg, "segment", segment)
+    monkeypatch.setattr(pageseg, "estimate_scale", lambda ink: 20.0)
+
+    assert segment_lines(_page(photo=False)).lines == answers[chosen]
+    assert scales == [None, 25.0, 30.0, 35.0, 40.0][:calls]
+
+
+def test_an_accent_boxed_inside_its_line_is_dropped_but_not_a_line_in_a_bad_box() -> None:
+    accent = _line(300, 58, 330, 76)
+    assert _without_scraps([WHOLE[0], accent, WHOLE[1]]) == WHOLE
+    apart = _line(1400, 58, 1430, 76)
+    assert _without_scraps([*WHOLE, apart]) == [*WHOLE, apart]
+
+    two_rows = _line(100, 60, 1310, 170)
+    assert _without_scraps([*WHOLE, two_rows]) == [*WHOLE, two_rows]
 
 
 def _order(*boxes: tuple[int, int, int, int]) -> list[int]:
