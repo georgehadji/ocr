@@ -188,6 +188,16 @@ class TestHomoglyphGuard:
         assert isinstance(result, Ok)
         assert result.value.text == greek
 
+    def test_a_confident_latin_word_is_kept_when_no_latin_pack_is_loaded(self) -> None:
+        """`--lang grc`: Tesseract stays in Greek because it knows nothing else."""
+        kraken = kraken_line("ἀναστάδος codd.", 0.99)
+        tesseract = tesseract_line("ἀναστάδος ςοὐά.", 0.54, langs="grc")
+
+        result = ScriptAwareReconciler().reconcile((kraken, tesseract), CONTEXT)
+
+        assert isinstance(result, Ok)
+        assert result.value.text == "ἀναστάδος codd."
+
     def test_guard_does_not_block_genuine_latin(self) -> None:
         """The guard must not undo the case it was built alongside."""
         kraken = kraken_line("βιβλιονετ", 0.95)

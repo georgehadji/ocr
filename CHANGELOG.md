@@ -8,6 +8,16 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ## [Unreleased]
 
+### Changed — the default Kraken model is trained further
+
+- `greek-polytonic_multibook.mlmodel` keeps its name and has new contents. On 37 pages of five books it was not trained
+  on, wrong characters fall from 3.2% to 3.0% and wrong words from 14.2% to 13.2%. After updating, run `git lfs pull`.
+
+### Fixed — Latin words lost with `--lang grc`
+
+- With only Greek language packs for Tesseract, a line where Kraken read a Latin word correctly was given to Tesseract,
+  which cannot read Latin letters. Such a line is now decided by confidence, as every other line is.
+
 ### Changed — a new default Kraken model, trained on 20 books
 
 - `greek-polytonic_multibook.mlmodel` replaces `greek-german_serifs_bsb10234118.mlmodel`. On 37 pages of five books it was

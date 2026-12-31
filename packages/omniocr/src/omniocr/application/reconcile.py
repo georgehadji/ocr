@@ -110,9 +110,11 @@ class ScriptAwareReconciler:
         if equipped and len(equipped) < len(candidates):
             return Ok(_best_by_confidence(equipped))
 
-        # No candidate is genuinely Latin. Any ASCII letters left are therefore
-        # homoglyphs — Greek majuscule misread as lookalikes — so prefer the
-        # reading that stayed in Greek script. Confidence cannot see this: a
+        # No candidate is genuinely Latin. Any ASCII letters a Latin pack read
+        # are therefore homoglyphs — Greek majuscule misread as lookalikes — so
+        # leave that reading out. An engine without a Latin pack keeps its place:
+        # the default Kraken model reads the odd Latin word (`codd.`) correctly
+        # where Greek-only Tesseract mangles it. Confidence cannot see this: a
         # Latin-equipped Tesseract reports high confidence on `ΕΡΓΑ TOY IAIOY`
         # and would otherwise beat Kraken's correct `ΕΡΓΑ ΤΟΥ ΙδΙΟΥ`.
         if not any(is_latin_dominant(candidate.text, self._threshold) for candidate in candidates):
@@ -126,7 +128,7 @@ class ScriptAwareReconciler:
                 greek_side = [
                     candidate
                     for candidate in candidates
-                    if ascii_letter_count(candidate.text) == fewest
+                    if ascii_letter_count(candidate.text) == fewest or not _reads_latin(candidate)
                 ]
                 return Ok(_best_by_confidence(greek_side))
 

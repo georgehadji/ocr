@@ -22,9 +22,10 @@ and CI to validate artifacts before recognition.
 ## The default model, `greek-polytonic_multibook.mlmodel`
 
 Fine-tuned from `greek-german_serifs_sophokle1v3soph.mlmodel` (AjaxMultiCommentary, CC-BY-4.0). The training
-data is 9,280 printed lines from 20 books: page images from Wikimedia Commons, text from the proofread pages
-of Wikisource (CC-BY-SA-4.0, by the Wikisource contributors). The model is shared under CC-BY-SA-4.0 for that reason.
-Results are in `docs/ENGINE_ACCURACY.md`.
+data is 10,152 printed lines from 20 books, each also as an artificially worn copy: page images from Wikimedia
+Commons, text from the proofread pages of Wikisource (CC-BY-SA-4.0, by the Wikisource contributors). The model is shared under CC-BY-SA-4.0 for that reason.
+Results are in `docs/ENGINE_ACCURACY.md`. Retrained on 2026-12-31 under the same name; the first version is in the
+git history.
 
 Trained on (file names on Wikimedia Commons or Wikisource):
 
