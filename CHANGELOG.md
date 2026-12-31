@@ -8,6 +8,12 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ## [Unreleased]
 
+### Fixed — settings that never reached the containers
+
+- Both `docker-compose.yml` files now pass on `OMNIOCR_ALLOWED_HOSTS`, `OMNIOCR_CORS_ORIGINS`, `OMNIOCR_JOB_TIMEOUT_S` and
+  `OMNIOCR_RESULT_TTL_S`. They were ignored before, so an API in a container answered only to `localhost`.
+- The Docker images hold only what they need to run. Before, nearly every other file in the checkout was copied in too.
+
 ### Changed — the default Kraken model is trained further
 
 - `greek-polytonic_multibook.mlmodel` keeps its name and has new contents. On 37 pages of five books it was not trained

@@ -363,7 +363,7 @@ python scripts/check_license_isolation.py          # GPL containment
 python scripts/check_layering.py                   # hexagonal boundaries
 python -m pytest tests/test_regression.py          # CER/WER regression gate
 python -m bandit -r packages/omniocr/src/omniocr -s B101
-python -m pip_audit
+python -m pip_audit --ignore-vuln GHSA-rr9w-vmjp-9cg9  # why: see ci.yml
 ```
 
 Slow tests (Kraken inference, training) are marked and excluded by default:

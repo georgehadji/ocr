@@ -74,10 +74,13 @@ jobs:
         run: python -m pytest tests/test_regression.py -v
       - name: Check security (bandit)
         run: python -m bandit -r packages/omniocr/src/omniocr -s B101
-        if: always() && runner.os == 'ubuntu'
+        if: always() && runner.os == 'Linux'
       - name: Check dependency vulnerabilities (pip-audit)
-        run: python -m pip_audit
-        if: always() && runner.os == 'ubuntu'
+        # GHSA-rr9w-vmjp-9cg9: a crash in Pillow's ImageMath division. Nothing here uses
+        # ImageMath, and no released Pillow has the fix (checked 2026-12-31). Remove the
+        # exception once one does.
+        run: python -m pip_audit --ignore-vuln GHSA-rr9w-vmjp-9cg9
+        if: always() && runner.os == 'Linux'
 
   package:
     name: Build package
