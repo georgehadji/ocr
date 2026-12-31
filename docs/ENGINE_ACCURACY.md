@@ -693,6 +693,39 @@ times the work).
 Limits: no new typeface was added. ν read as υ, nearly all in the Argonautica, is still the largest confusion between
 letters (73 cases, 98 before), and `porson` is still better on that book's lines (0.013 against 0.017).
 
+## Update, 2026-12-31: more books and typefaces for the default model
+
+`greek-polytonic_multibook.mlmodel` was fine-tuned for 6 more epochs. Its training data grew from 10,152 lines of 20 books
+to 14,839 lines of 29 books, and 5,000 lines of the same books' text set in eight free Greek fonts, nearly half of them
+in GFS Porson (`models/README.md` lists both). The five test books and the scan fixtures stayed out, and so did their
+text. Both columns use the same code, with Kraken and Tesseract `grc`:
+
+| Pages | CER before → after | WER before → after |
+|---|---|---|
+| Λόγια της πλώρης (8) | 0.0343 → 0.0328 | 0.1605 → 0.1549 |
+| Η Α. Θ. Παναγιότης ο Άνθιμος ο Ζ. εν Καλύμνω (7) | 0.0215 → 0.0208 | 0.1322 → 0.1307 |
+| Apollonii Rhodii Argonautica (8) | 0.0391 → 0.0324 | 0.1392 → 0.0870 |
+| Ο Κόδρος (8) | 0.0084 → 0.0075 | 0.0470 → 0.0428 |
+| Κ. Π. Καβάφης (6) | 0.0479 → 0.0490 | 0.1991 → 0.2011 |
+| **These 37 pages** | **0.0295 → 0.0276** | **0.1323 → 0.1189** |
+| The three scan fixtures (mean) | 0.0253 → 0.0245 | 0.0752 → 0.0723 |
+
+23 pages got better, 9 stayed the same and 5 got worse. Most of the gain is in the Argonautica, the one test book in a
+Porson typeface: ν read as υ fell from 73 cases to 1.
+
+Kraken alone, on the 945 lines used above, goes from 0.0126 to 0.0095 CER and from 0.067 to 0.050 WER. On the
+Argonautica's lines it now scores 0.009, better than `porson` (0.013), which had led on that book until now.
+
+The three slow tests pass.
+
+Limits:
+
+- One page of Καβάφης got clearly worse (0.090 to 0.102); the other four that got worse lost 0.0014 at most. One scan
+  fixture has one wrong character more (0.0202 to 0.0205).
+- The other test books gained little.
+- One of the three title pages with fewer than 100 characters, which are left out of the table, reads worse than before.
+  Neither version reads any of the three.
+
 ## Reproducing
 
 Kraken runs at roughly 60–90 s per page per model on CPU, so all three models

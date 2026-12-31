@@ -32,8 +32,8 @@
       "name": "greek-polytonic_multibook.mlmodel",
       "source": "https://github.com/georgehadji/ocr",
       "licence": "CC-BY-SA-4.0",
-      "sha256": "083afb615218a18ab579f472136152d31383d2fa36b4184baffde634de2f3e1f",
-      "description": "Kraken model for polytonic print, fine-tuned from greek-german_serifs_sophokle1v3soph.mlmodel on 10,152 printed lines of 20 books from Wikimedia Commons with their Wikisource transcriptions (listed in models/README.md). DEFAULT: on 37 pages of 5 books it was not trained on, the ensemble scores 0.030 CER / 0.132 WER with it. Retrained on 2026-12-31; the first version (2026-12-30) scores 0.032 / 0.142 on the same pages, and 4 pages are slightly better with it. See docs/ENGINE_ACCURACY.md.",
+      "sha256": "805841be8bee25fe9597800a979ceb45bf07b90c852fa47e81f2e39701338757",
+      "description": "Kraken model for polytonic print, fine-tuned from greek-german_serifs_sophokle1v3soph.mlmodel on 14,839 printed lines of 29 books from Wikimedia Commons with their Wikisource transcriptions, and 5,000 lines set in free Greek fonts (listed in models/README.md). DEFAULT: on 37 pages of 5 books it was not trained on, the ensemble scores 0.028 CER / 0.119 WER with it. Retrained twice on 2026-12-31; the version before this one scores 0.030 / 0.132 on the same pages, and 5 pages are better with it. See docs/ENGINE_ACCURACY.md.",
       "params": [],
       "default": true
     }

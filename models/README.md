@@ -22,10 +22,13 @@ and CI to validate artifacts before recognition.
 ## The default model, `greek-polytonic_multibook.mlmodel`
 
 Fine-tuned from `greek-german_serifs_sophokle1v3soph.mlmodel` (AjaxMultiCommentary, CC-BY-4.0). The training
-data is 10,152 printed lines from 20 books, each also as an artificially worn copy: page images from Wikimedia
+data is 14,839 printed lines from 29 books, most of them also as artificially worn copies: page images from Wikimedia
 Commons, text from the proofread pages of Wikisource (CC-BY-SA-4.0, by the Wikisource contributors). The model is shared under CC-BY-SA-4.0 for that reason.
-Results are in `docs/ENGINE_ACCURACY.md`. Retrained on 2026-12-31 under the same name; the first version is in the
-git history.
+Another 5,000 lines are text of the same books set in eight free fonts and worn like scans: GFS Porson, GFS Didot Classic,
+GFS Baskerville, GFS Bodoni, GFS Solomos, Theano Didot, Theano Modern and Theano Old Style (SIL Open Font License). Some
+line numbers were set in four fonts that come with Windows.
+Results are in `docs/ENGINE_ACCURACY.md`. Retrained twice on 2026-12-31 under the same name; the earlier versions are in
+the git history.
 
 Trained on (file names on Wikimedia Commons or Wikisource):
 
@@ -49,6 +52,15 @@ Trained on (file names on Wikimedia Commons or Wikisource):
 - Ésope - Fables - Émile Chambry
 - Μελέτη 1 (1912)
 - Περί του Ανατολικού ζητήματος Δημήτριος Αινιάν
+- Homeri Opera, vol. 1 (1920)
+- Lucian, Vol 3
+- Aeschylus (Smyth 1927) v1
+- HermannUsenerEpicurea1887
+- Marini Vita Procli Graece et Latine (1814)
+- Hermetis Trismegisti Poemander (1854)
+- Λουκής Λάρας (1881)
+- Η Βάρβιτος
+- Μελέτη 2 (1912)
 
 Kept out of the training, for testing:
 

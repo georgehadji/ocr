@@ -10,8 +10,10 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ### Changed — the default Kraken model is trained further
 
-- `greek-polytonic_multibook.mlmodel` keeps its name and has new contents. On 37 pages of five books it was not trained
-  on, wrong characters fall from 3.2% to 3.0% and wrong words from 14.2% to 13.2%. After updating, run `git lfs pull`.
+- `greek-polytonic_multibook.mlmodel` keeps its name and has new contents, trained on 29 books instead of 20 and on lines
+  set in free Greek fonts. On 37 pages of five books it was not trained on, wrong characters fall from 3.2% to 2.8% and
+  wrong words from 14.2% to 11.9%. After updating, run `git lfs pull`.
+- In the test book set in a Porson typeface, ν is read as υ once instead of 73 times.
 
 ### Fixed — Latin words lost with `--lang grc`
 
