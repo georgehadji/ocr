@@ -231,7 +231,7 @@ CER** while Tesseract sits at **0.056**. The wrong Kraken model is far worse tha
 Tesseract; the right one is substantially better.
 
 The default, `greek-polytonic_multibook`, was trained on 20 books. On 37 pages of five books it
-had never seen, the ensemble scores **0.045 CER** with it, against 0.111 with the previous default.
+had never seen, the ensemble scores **0.030 CER** with it.
 
 **Never select a model by filename order.** The default is declared in
 `models/manifest.json`. See [docs/ENGINE_ACCURACY.md](docs/ENGINE_ACCURACY.md) for the

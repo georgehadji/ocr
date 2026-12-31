@@ -326,7 +326,9 @@ source (CLAUDE.md rule 1):
   text: `ScriptAwareReconciler`'s homoglyph rule prefers the candidate that
   stayed in Greek script, so on a line where Kraken and Tesseract both emit
   Latin lookalikes (typically a majuscule heading) its reading becomes the
-  line, unaudited diacritics included.
+  line, unaudited diacritics included. (Closed on 2026-12-31: the rule now
+  leaves out only readings by an engine with a Latin language pack, so Kraken's
+  reading stays and outranks a zero-confidence one.)
 - **Guarded by a circuit breaker, not retried.** A failure (usually a
   600 s timeout) skips the engine for one timeout's length instead of
   resubmitting the page.
@@ -652,6 +654,44 @@ Limits:
 - A page with strips takes about 5 s longer each time its lines are found, which is twice a page. A scan of 3,840 x 5,850
   pixels takes up to a minute longer.
 - Scans about 500 pixels wide are still refused by Kraken and left to Tesseract.
+
+## Update, 2026-12-31: the default model trained further, and Latin words kept
+
+**Voting.** The rule against Latin look-alikes left out every reading with more Latin letters than the others. With
+Greek-only Tesseract that removed Kraken's correct `codd.` and kept Tesseract's `ςοὐά.`. It now leaves out only readings
+by an engine that has a Latin language pack. Recalculated from stored readings of the 33 test pages with 300 characters
+or more, words broken at a line end joined:
+
+| Tesseract languages | CER before → after | WER before → after |
+|---|---|---|
+| `grc` | 0.0333 → 0.0264 | 0.1161 → 0.1070 |
+| `grc+ell+eng` (default) | 0.0265 → 0.0263 | 0.1065 → 0.1065 |
+
+Always choosing the better engine for each line would give 0.0248. The rest has to come from the model.
+
+**Model.** `greek-polytonic_multibook.mlmodel` was fine-tuned for 8 more epochs on the same 20 books. The better line
+finding matches 10,152 lines to their text instead of 9,280, and each line is also used as an artificially worn copy.
+Both columns below use the current code, with Kraken and Tesseract `grc`:
+
+| Pages | CER before → after | WER before → after |
+|---|---|---|
+| Λόγια της πλώρης (8) | 0.036 → 0.034 | 0.168 → 0.161 |
+| Η Α. Θ. Παναγιότης ο Άνθιμος ο Ζ. εν Καλύμνω (7) | 0.022 → 0.022 | 0.136 → 0.132 |
+| Apollonii Rhodii Argonautica (8) | 0.041 → 0.039 | 0.154 → 0.139 |
+| Ο Κόδρος (8) | 0.010 → 0.008 | 0.051 → 0.047 |
+| Κ. Π. Καβάφης (6) | 0.053 → 0.048 | 0.219 → 0.199 |
+| **These 37 pages** | **0.032 → 0.030** | **0.142 → 0.132** |
+| The three scan fixtures (mean) | 0.025 → 0.025 | 0.077 → 0.075 |
+
+22 pages got better, 11 stayed the same and 4 got slightly worse (by 0.002 at most). With the default languages and
+broken words joined, the 33 longer pages go from 0.0263 to 0.0240 CER and from 0.1065 to 0.0947 WER. Kraken alone, on
+the 945 lines used above, goes from 0.0147 to 0.0126 CER and from 0.077 to 0.067 WER.
+
+Tried and dropped: averaging the readings of several slightly altered copies of each line (0.0147 to 0.0141 for four
+times the work).
+
+Limits: no new typeface was added. ν read as υ, nearly all in the Argonautica, is still the largest confusion between
+letters (73 cases, 98 before), and `porson` is still better on that book's lines (0.013 against 0.017).
 
 ## Reproducing
 
