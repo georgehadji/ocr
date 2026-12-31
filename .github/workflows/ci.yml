@@ -22,8 +22,11 @@ jobs:
       # `mypy --strict` over editions/ needs FastAPI, Celery and RQ importable.
       # Without them --ignore-missing-imports silently degrades every route
       # decorator to untyped, and the gate reports 8 errors on correct code.
+      #
+      # setuptools: the Python 3.11 runners bring an old release with known
+      # vulnerabilities, which pip-audit reports.
       - name: Install package and development dependencies
-        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev,docx,cloud,server,desktop]"
+        run: python -m pip install --upgrade pip setuptools && python -m pip install -e ".[dev,docx,cloud,server,desktop]"
       - name: Run tests with coverage
         run: python -m pytest --cov=packages/omniocr/src/omniocr --cov-report=term-missing --cov-fail-under=80
       # editions/ and scripts/ are gated too. They were excluded until now,
@@ -74,10 +77,13 @@ jobs:
         run: python -m pytest tests/test_regression.py -v
       - name: Check security (bandit)
         run: python -m bandit -r packages/omniocr/src/omniocr -s B101
-        if: always() && runner.os == 'ubuntu'
+        if: always() && runner.os == 'Linux'
       - name: Check dependency vulnerabilities (pip-audit)
-        run: python -m pip_audit
-        if: always() && runner.os == 'ubuntu'
+        # GHSA-rr9w-vmjp-9cg9: a crash in Pillow's ImageMath division. Nothing here uses
+        # ImageMath, and no released Pillow has the fix (checked 2026-12-31). Remove the
+        # exception once one does.
+        run: python -m pip_audit --ignore-vuln GHSA-rr9w-vmjp-9cg9
+        if: always() && runner.os == 'Linux'
 
   package:
     name: Build package
