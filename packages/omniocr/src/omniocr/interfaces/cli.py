@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, Sequence
 
 from omniocr.domain.corpus import SplitName
 from omniocr.domain.errors import IngestError
+from omniocr.infrastructure.atomic_write import write_atomic
 from omniocr.infrastructure.config import DEFAULT_TESSERACT_LANGUAGE
 from omniocr.infrastructure.model_manifest import (
     MANIFEST_PATH,
@@ -686,6 +687,11 @@ def _cmd_run(args: argparse.Namespace) -> int:
             print(str(exc), file=sys.stderr)
             return EXIT_USAGE
 
+    # By file, not by name: a link or other letter case can name the input too.
+    if out.exists() and os.path.samefile(source, out):
+        print(f"the output would replace the input: {out}. Choose another --out", file=sys.stderr)
+        return EXIT_USAGE
+
     payload = source.read_bytes()
 
     try:
@@ -762,16 +768,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
         print(f"export failed: {exported.error}", file=sys.stderr)
         return EXIT_FAILURE
 
-    out.parent.mkdir(parents=True, exist_ok=True)
-    # Write beside the target, then swap: a crash or full disk mid-write must
-    # not replace a previous good output with a truncated one.
-    partial = out.with_name(out.name + ".part")
-    try:
-        partial.write_bytes(exported.value)
-        os.replace(partial, out)
-    except BaseException:
-        partial.unlink(missing_ok=True)
-        raise
+    # A crash or full disk mid-write must not replace a previous good output
+    # with a truncated one.
+    write_atomic(out, exported.value)
 
     line_count = sum(len(page.lines) for page in pages)
     suggestion_count = sum(len(page.suggestions) for page in pages)

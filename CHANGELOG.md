@@ -8,6 +8,21 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ## [Unreleased]
 
+### Fixed — saved review work on the wrong line, or lost
+
+- A reopened session puts a correction back on the line it was made on, found by its OCR text and, where a page repeats
+  that text, by its place. Before, it went to whichever line had the same number, so a change in line finding moved it.
+- A correction whose line cannot be found for certain is listed in the review UI, to place or discard. It is never applied,
+  exported or committed on its own, and each save keeps it. **Sessions saved by an older version did not record the
+  lines, so all their corrections are listed this way once.**
+- Opening a second file after recognition failed for the first no longer applies the first file's corrections to it.
+- A session file that cannot be read no longer blocks its book. It is renamed to `….damaged-<time>`, never deleted, and
+  the review UI names it. Sessions are written whole or not at all, and a failed save is reported.
+
+### Fixed — `omniocr run` could replace its own input
+
+- `--out` naming the input file, also through a link, is refused with exit code 2 before any work starts.
+
 ### Fixed — settings that never reached the containers
 
 - Both `docker-compose.yml` files now pass on `OMNIOCR_ALLOWED_HOSTS`, `OMNIOCR_CORS_ORIGINS`, `OMNIOCR_JOB_TIMEOUT_S` and

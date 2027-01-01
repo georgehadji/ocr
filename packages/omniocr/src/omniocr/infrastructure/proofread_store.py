@@ -10,15 +10,14 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
 from collections.abc import Sequence
 from pathlib import Path
-from uuid import uuid4
 
 from omniocr.domain.errors import EngineError
 from omniocr.domain.models import OCRLine, TenantContext
 from omniocr.domain.proofreading import PageReading
 from omniocr.domain.result import Err, Ok, Result
+from omniocr.infrastructure.atomic_write import write_atomic
 from omniocr.infrastructure.vlm_proofreader import VLMProofreader, parse_reading
 from omniocr.ports.interfaces import IProofreader, RawPage
 
@@ -93,19 +92,12 @@ def _save(path: Path, reading: PageReading, lines: Sequence[OCRLine]) -> None:
         },
         ensure_ascii=False,
     )
-    # Pages are read in parallel, and two blank ones share a key.
-    partial = path.with_name(f"{path.name}.{uuid4().hex}.part")
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        partial.write_text(content, encoding="utf-8")
-        os.replace(partial, path)
+        # Pages are read in parallel, and two blank ones share a key.
+        write_atomic(path, content.encode("utf-8"))
     except OSError as exc:
         # The answer is paid for and in hand: a full disk must not lose it.
         _LOG.warning("proofread_answer_not_stored", extra={"error": type(exc).__name__})
-        try:
-            partial.unlink(missing_ok=True)
-        except OSError:
-            pass
 
 
 __all__ = ["PROOFREAD_DIR", "StoredProofreader"]

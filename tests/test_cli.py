@@ -402,7 +402,32 @@ def test_a_failed_write_keeps_the_previous_output(tmp_path, monkeypatch) -> None
 
     monkeypatch.undo()
     assert out.read_bytes() == b"previous good output"
-    assert not (tmp_path / "out.txt.part").exists()
+    assert not list(tmp_path.glob("*.part"))
+
+
+@pytest.mark.parametrize("extra", [[], ["--format", "txt"]])
+@pytest.mark.parametrize("linked", [False, True])
+def test_the_output_never_replaces_the_input(tmp_path, capsys, monkeypatch, extra, linked) -> None:
+    """``run book.pdf --out book.pdf`` destroyed the book after recognizing it."""
+    import os
+
+    from omniocr.domain.result import Ok
+
+    source = out = tmp_path / "book.pdf"
+    source.write_bytes(b"the only copy")
+    if linked:
+        out = tmp_path / "link.pdf"
+        os.link(source, out)
+    stub = _StubOrchestrator([_page(1, lines=(_line("l1", "new"),))], Ok(b"text"))
+    monkeypatch.setattr(cli, "_build_pipeline", lambda args, exporter: stub)
+    monkeypatch.setattr(cli, "_build_exporter", lambda fmt, payload: object())
+
+    code = cli.main(["run", str(source), "--out", str(out), *extra])
+
+    assert code == cli.EXIT_USAGE
+    assert "would replace the input" in capsys.readouterr().err
+    assert not stub.exported
+    assert (source.read_bytes(), out.read_bytes()) == (b"the only copy", b"the only copy")
 
 
 def test_run_exports_the_assembled_document(tmp_path, monkeypatch) -> None:

@@ -55,3 +55,15 @@ class PromotionRefused(TrainingError):
 
 class CorrectionStoreError(TrainingError):
     """Persistence failure in the corrections store."""
+
+
+class SessionStoreError(PipelineError):
+    """A review session could not be read or saved.
+
+    ``set_aside`` is the name an unreadable file was given. ``None`` means the
+    file is still in place, where a save would write over it.
+    """
+
+    def __init__(self, message: str, set_aside: str | None = None) -> None:
+        super().__init__(message)
+        self.set_aside = set_aside

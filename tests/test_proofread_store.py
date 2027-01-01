@@ -12,7 +12,7 @@ import pytest
 from omniocr.domain.models import BBox, Confidence, OCRLine, TenantContext
 from omniocr.domain.proofreading import LineText, PageReading
 from omniocr.domain.result import Err, Ok
-from omniocr.infrastructure import proofread_store, vlm_proofreader
+from omniocr.infrastructure import vlm_proofreader
 from omniocr.infrastructure.chat_client import ChatClient
 from omniocr.infrastructure.ingest import ImagePage
 from omniocr.infrastructure.proofread_store import StoredProofreader
@@ -137,7 +137,7 @@ def test_an_answer_that_cannot_be_stored_is_still_used(
     def full(source: object, target: object) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr(proofread_store.os, "replace", full)
+    monkeypatch.setattr("os.replace", full)
 
     assert isinstance(_reader(tmp_path).read(PAGE, _lines(), CONTEXT), Ok)
     assert not list(tmp_path.iterdir())
