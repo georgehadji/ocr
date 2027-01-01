@@ -18,6 +18,7 @@ _DEFAULT_MAX_WORKERS = 1
 _DEFAULT_JOB_TIMEOUT_S = 6 * 3600
 _DEFAULT_RESULT_TTL_S = 7 * 24 * 3600
 _DEFAULT_UPLOAD_TTL_S = 7 * 24 * 3600
+_DEFAULT_DROP_RUNNING_HEADS = True
 _DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1")
 # Public: the single source of truth for the Tesseract language stack.
 # Four different defaults for this one value used to be spread across the
@@ -76,6 +77,8 @@ class Settings:
     # Each page runs the engines on its own thread, so memory and CPU use grow
     # with it; 1 keeps the pages strictly one after another.
     max_workers: int = _DEFAULT_MAX_WORKERS
+    # Whether a server or cloud result leaves out running heads and page numbers.
+    drop_running_heads: bool = _DEFAULT_DROP_RUNNING_HEADS
 
     def __post_init__(self) -> None:
         if not self.app_name.strip():
@@ -152,6 +155,9 @@ class Settings:
                 "OMNIOCR_TESSERACT_LANGUAGE", _DEFAULT_TESSERACT_LANGUAGE
             ),
             kraken_model_path=values.get("OMNIOCR_KRAKEN_MODEL_PATH", _DEFAULT_KRAKEN_MODEL_PATH),
+            drop_running_heads=_env_bool(
+                values, "OMNIOCR_DROP_RUNNING_HEADS", _DEFAULT_DROP_RUNNING_HEADS
+            ),
             vlm_api_key=values.get("OMNIOCR_VLM_API_KEY"),
             vlm_api_url=values.get("OMNIOCR_VLM_API_URL", "").strip() or None,
             proofread_models=_env_list(values.get("OMNIOCR_PROOFREAD_MODELS", "")),

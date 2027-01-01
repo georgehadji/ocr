@@ -916,12 +916,22 @@ if st.session_state.review_document is not None:
     ctx = TenantContext("desktop", "export", "desktop")
 
     full_doc = reviewed_document(doc, _final_text)
-    export_doc = without_running_heads(full_doc)
-    left_out = sum(len(p.lines) for p in full_doc.pages) - sum(
-        len(p.lines) for p in export_doc.pages
+    checked = {**st.session_state.edited_lines, **st.session_state.ground_truth_lines}
+    export_doc, left_out = without_running_heads(
+        full_doc,
+        keep={
+            (p.number, line.line_id)
+            for p in doc.pages
+            for line in p.lines
+            if line.line_id in checked
+        },
     )
     if left_out:
-        st.sidebar.caption(f"Left out of the files: {left_out} running heads and page numbers")
+        st.sidebar.caption(f"Left out of the files: {len(left_out)} running heads and page numbers")
+        with st.sidebar.expander("Lines left out"):
+            st.caption("To keep one of these lines in the files, accept it.")
+            for entry in left_out:
+                st.text(f"page {entry.page}: {entry.line.text}")
 
     base = Path(file_name).stem
     col_md, col_txt = st.sidebar.columns(2)

@@ -143,7 +143,9 @@ def build_router(queue: IJobQueue, settings: Settings, metrics: ApiMetrics) -> A
 
         ``reason`` explains a ``failed`` job, or a ``done`` one whose result file is
         gone. ``pages_failed`` above zero on a ``done`` job means a partial result.
-        ``pages_warned`` counts pages that were read but need a look.
+        ``pages_warned`` counts pages that were read but need a look, and
+        ``running_heads_dropped`` the lines left out of the result as running heads
+        and page numbers.
         """
         status = current_status(tenant, job_id)
         reason = status.reason
@@ -161,6 +163,8 @@ def build_router(queue: IJobQueue, settings: Settings, metrics: ApiMetrics) -> A
             body["pages_failed"] = status.pages_failed
         if status.pages_warned is not None:
             body["pages_warned"] = status.pages_warned
+        if status.running_heads_dropped is not None:
+            body["running_heads_dropped"] = status.running_heads_dropped
         return body
 
     @router.get("/ocr/result/{job_id}")

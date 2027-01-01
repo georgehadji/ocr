@@ -54,6 +54,7 @@ API: http://localhost:8000/docs
 | `OMNIOCR_JOB_TIMEOUT_S` | `21600` (6 h) | Server and cloud. Longest run of one job. No new page starts in its last minute (last 10% of a limit under 10 minutes), and the job fails with "the job reached its time limit" |
 | `OMNIOCR_RESULT_TTL_S` | `604800` (7 days) | Server and cloud. How long a result is kept. Expired files are deleted when the next job starts |
 | `OMNIOCR_UPLOAD_TTL_S` | `604800` (7 days) | Server and cloud. When an upload that a killed worker left is deleted, also as the next job starts. Keep it above the longest time a job waits in the queue: a job whose upload is gone fails |
+| `OMNIOCR_DROP_RUNNING_HEADS` | `true` | Server and cloud. Leave running heads and page numbers out of the result. The job status counts them in `running_heads_dropped`; `false` keeps them |
 | `OMNIOCR_REDIS_URL` | `redis://localhost:6379/0` | Redis URL for the Cloud broker |
 
 ## Performance Tuning

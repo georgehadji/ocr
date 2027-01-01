@@ -39,4 +39,5 @@ def process_ocr(job_id: str, upload: str, tenant: str) -> dict[str, int]:
         context,
         metrics,
         settings.job_timeout_s,
+        settings.drop_running_heads,
     )

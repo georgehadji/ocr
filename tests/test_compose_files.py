@@ -21,6 +21,7 @@ def test_compose_passes_settings_on_with_the_code_defaults(edition: str) -> None
     assert {
         "OMNIOCR_ALLOWED_HOSTS",
         "OMNIOCR_CORS_ORIGINS",
+        "OMNIOCR_DROP_RUNNING_HEADS",
         "OMNIOCR_JOB_TIMEOUT_S",
         "OMNIOCR_RESULT_TTL_S",
         "OMNIOCR_UPLOAD_TTL_S",

@@ -218,6 +218,7 @@ retried. See [docs/ENGINE_ACCURACY.md](docs/ENGINE_ACCURACY.md).
 | stdout | With `--json`, exactly one JSON document — safe to pipe to `jq`. |
 | stderr | All progress and diagnostics, in every mode. |
 | warnings | `warnings` in the JSON, and stderr: words read outside every line (`unplaced_text`, not in the output) and an engine that failed beside another (`engine_failed`). They do not change the exit code. |
+| running heads | The output leaves out running heads and page numbers. `running_heads` in the JSON, and stderr, list each one with its page: check them, because a line that repeats need not be a head. `--keep-running-heads` keeps them. |
 | exit `0` | Ran with no page failures. **Not a claim of accuracy** — OCR always has an error rate. |
 | exit `1` | Pipeline or export failed. Partial output may exist; check `failures`. |
 | exit `2` | Bad arguments or missing input. |
@@ -324,6 +325,7 @@ download with `GET /ocr/result/{id}`. A tenant only ever sees its own jobs.
 Other settings: `OMNIOCR_UPLOAD_DIR`, `OMNIOCR_RESULT_DIR`,
 `OMNIOCR_JOB_TIMEOUT_S` (default 6 h), `OMNIOCR_RESULT_TTL_S` (default 7 days),
 `OMNIOCR_UPLOAD_TTL_S` (default 7 days),
+`OMNIOCR_DROP_RUNNING_HEADS` (default `true`),
 `OMNIOCR_CORS_ORIGINS` and `OMNIOCR_ALLOWED_HOSTS` (default `localhost` only).
 
 **The worker deletes old files.** When a job starts, it deletes results older than

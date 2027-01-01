@@ -295,6 +295,9 @@ def test_done_status_accepts_only_integer_counts() -> None:
     assert done_status(counts) == done, "a result from before pages_warned"
     assert done_status({**counts, "pages_warned": "1"}) == done
     assert done_status({**counts, "pages_warned": 1}) == replace(done, pages_warned=1)
+    assert done_status({**counts, "running_heads_dropped": 4}) == replace(
+        done, running_heads_dropped=4
+    )
     assert done_status({"pages_total": 2}) == JobStatus(JobState.DONE)
     assert done_status({"pages_total": "2", "pages_failed": 1}) == JobStatus(JobState.DONE)
     assert done_status(None) == JobStatus(JobState.DONE)
@@ -345,13 +348,14 @@ def test_status_carries_the_page_counts_of_a_partial_result(tmp_path: Path) -> N
     client, queue, _ = _client(tmp_path)
     job_id = _submit(client, KEY_A).json()["job_id"]
     queue.status = lambda internal_id: JobStatus(  # type: ignore[method-assign]
-        JobState.DONE, pages_total=10, pages_failed=3, pages_warned=2
+        JobState.DONE, pages_total=10, pages_failed=3, pages_warned=2, running_heads_dropped=5
     )
 
     body = _status(client, job_id)
 
     assert body["status"] == "done"
     assert (body["pages_total"], body["pages_failed"], body["pages_warned"]) == (10, 3, 2)
+    assert body["running_heads_dropped"] == 5
     assert "reason" not in body
 
 
