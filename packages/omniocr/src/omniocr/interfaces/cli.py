@@ -44,6 +44,7 @@ from omniocr.domain.models import (
     OCRLine,
     Script,
     TenantContext,
+    WarningKind,
 )
 from omniocr.domain.result import Err
 from omniocr.ports.interfaces import IExporter
@@ -722,6 +723,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     # stop early; a per-page failure is captured on the page, not raised.
     pages: list[DocumentPage] = []
     failures: list[dict[str, str | int]] = []
+    warnings: list[dict[str, str | int]] = []
     for number, page in orchestrator.run_iteratively(payload, context):
         pages.append(page)
         for failure in page.failures:
@@ -742,6 +744,24 @@ def _cmd_run(args: argparse.Namespace) -> int:
             agreed, disputed = _proofread_counts(page)
             counts += f", proofread: {agreed} agreed, {disputed} disputed"
         print(f"page {number}: {state} ({counts})", file=sys.stderr)
+        for warning in page.warnings:
+            noted: dict[str, str | int] = {
+                "page": number,
+                "type": str(warning.kind),
+                "message": warning.message,
+            }
+            if warning.text:
+                noted["text"] = warning.text
+            warnings.append(noted)
+            if warning.kind is WarningKind.ENGINE_FAILED:
+                print(f"page {number}: an engine failed: {warning.message}", file=sys.stderr)
+        outside = [w.text for w in page.warnings if w.kind is WarningKind.UNPLACED_TEXT]
+        if outside:
+            print(
+                f"page {number}: left out {len(outside)} words read outside every line: "
+                + " ".join(outside),
+                file=sys.stderr,
+            )
         for error in page.proofread.errors if page.proofread is not None else ():
             print(f"page {number}: not fully proofread: {error}", file=sys.stderr)
         if args.max_pages is not None and len(pages) >= args.max_pages:
@@ -803,6 +823,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 "running_heads_dropped": dropped,
                 "failures": real_failures,
                 "empty_pages": empty_pages,
+                "warnings": warnings,
                 # Additive: absent when the run was not asked to proofread.
                 **({"proofread": proofread} if proofread is not None else {}),
             }

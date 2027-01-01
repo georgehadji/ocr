@@ -8,6 +8,7 @@ mapping at all.
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -24,8 +25,8 @@ from redis import Redis  # noqa: E402
 from editions.cloud import queue as cloud_queue  # noqa: E402
 from editions.common.worker import (  # noqa: E402
     JobFailed,
+    done_status,
     failure_reason,
-    pages_summary,
     upload_exists,
 )
 from editions.server import queue as server_queue  # noqa: E402
@@ -288,11 +289,15 @@ def test_failure_reason_ignores_a_job_failed_that_was_not_the_final_error() -> N
     assert failure_reason(trace) == "job failed"
 
 
-def test_pages_summary_accepts_only_two_integers() -> None:
-    assert pages_summary({"pages_total": 2, "pages_failed": 1}) == (2, 1)
-    assert pages_summary({"pages_total": 2}) == (None, None)
-    assert pages_summary({"pages_total": "2", "pages_failed": 1}) == (None, None)
-    assert pages_summary(None) == (None, None)
+def test_done_status_accepts_only_integer_counts() -> None:
+    counts = {"pages_total": 2, "pages_failed": 1}
+    done = JobStatus(JobState.DONE, pages_total=2, pages_failed=1)
+    assert done_status(counts) == done, "a result from before pages_warned"
+    assert done_status({**counts, "pages_warned": "1"}) == done
+    assert done_status({**counts, "pages_warned": 1}) == replace(done, pages_warned=1)
+    assert done_status({"pages_total": 2}) == JobStatus(JobState.DONE)
+    assert done_status({"pages_total": "2", "pages_failed": 1}) == JobStatus(JobState.DONE)
+    assert done_status(None) == JobStatus(JobState.DONE)
 
 
 def test_upload_exists_sees_a_suffixed_and_an_unsuffixed_upload(tmp_path: Path) -> None:
@@ -340,13 +345,13 @@ def test_status_carries_the_page_counts_of_a_partial_result(tmp_path: Path) -> N
     client, queue, _ = _client(tmp_path)
     job_id = _submit(client, KEY_A).json()["job_id"]
     queue.status = lambda internal_id: JobStatus(  # type: ignore[method-assign]
-        JobState.DONE, pages_total=10, pages_failed=3
+        JobState.DONE, pages_total=10, pages_failed=3, pages_warned=2
     )
 
     body = _status(client, job_id)
 
     assert body["status"] == "done"
-    assert (body["pages_total"], body["pages_failed"]) == (10, 3)
+    assert (body["pages_total"], body["pages_failed"], body["pages_warned"]) == (10, 3, 2)
     assert "reason" not in body
 
 

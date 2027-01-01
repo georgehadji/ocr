@@ -36,6 +36,7 @@ from omniocr.domain.models import (
     DocumentStructure,
     Script,
     TenantContext,
+    WarningKind,
     apply_suggestion,
     document_id,
 )
@@ -68,6 +69,7 @@ from omniocr.infrastructure.review import (
     review_phase,
     reviewed_document,
     scaled_box,
+    unplaced_by_line,
 )
 from omniocr.infrastructure.session_store import SessionStore
 
@@ -412,6 +414,23 @@ def _render_proofread_report(page: ReviewPage) -> None:
                 st.text(f"{where}: {item.text}")
 
 
+def _render_warnings(page: ReviewPage) -> None:
+    """What the engines met on the page that its lines do not show."""
+    for warning in page.source.warnings:
+        if warning.kind is WarningKind.ENGINE_FAILED:
+            st.warning(f"An engine failed on this page, the others read it: {warning.message}")
+    outside = unplaced_by_line(page)
+    if outside:
+        count = sum(w.kind is WarningKind.UNPLACED_TEXT for w in page.source.warnings)
+        with st.expander(f"📌 Words outside every line ({count})", expanded=True):
+            st.caption(
+                "An engine read these words where no line was found. Check them against the "
+                "image, and add what is missing to a line. They are not exported."
+            )
+            for number, text in outside:
+                st.text(f"near line {number}: {text}")
+
+
 def _render_line_edit(page: ReviewPage, line: ReviewLine, display: str) -> None:
     """Edit mode: the text box is the line; no read-only block is drawn."""
     new_text = st.text_input(
@@ -713,6 +732,9 @@ if st.session_state.review_document is not None:
     failed_pages = sum(1 for p in doc.pages if p.failures)
     if failed_pages:
         st.sidebar.caption(f"⚠️ {failed_pages} failed")
+    warned = [str(p.number) for p in doc.pages if p.source.warnings]
+    if warned:
+        st.sidebar.caption(f"📌 Something to check on {len(warned)} pages: {', '.join(warned)}")
 
     waiting = [entry for entry in st.session_state.unmatched_lines if entry.text is not None]
     if waiting:
@@ -1075,6 +1097,7 @@ if st.session_state.review_document is not None:
                     )
                     st.text(page.unverified_text)
             _render_proofread_report(page)
+            _render_warnings(page)
             _render_unmatched(page, {p.number for p in doc.pages})
 
             for line in page.lines:

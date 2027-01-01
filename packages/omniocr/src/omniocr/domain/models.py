@@ -285,6 +285,27 @@ class PageFailure:
         return f"Failed{where}: {self.message}"
 
 
+class WarningKind(StrEnum):
+    """What a ``PageWarning`` reports. The strings are a frozen contract (JSON output)."""
+
+    UNPLACED_TEXT = "unplaced_text"
+    ENGINE_FAILED = "engine_failed"
+
+
+@dataclass(frozen=True, slots=True)
+class PageWarning:
+    """Something a person should know about a page that was read.
+
+    Apart from ``PageFailure``, which marks a page as not read and fails the run.
+    ``text`` and ``bbox`` are the word and its place on an ``UNPLACED_TEXT`` warning.
+    """
+
+    kind: WarningKind
+    message: str
+    text: str = ""
+    bbox: BBox | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class UnreadablePage:
     """A page the source could not read; it travels as data, not as an exception.
@@ -427,6 +448,7 @@ class DocumentPage:
     unverified_text: str = ""
     # None means nobody proofread the page, not that it was found correct.
     proofread: ProofreadReport | None = None
+    warnings: Tuple[PageWarning, ...] = field(default_factory=tuple)
 
 
 @dataclass(frozen=True, slots=True)

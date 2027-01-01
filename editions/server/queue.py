@@ -15,7 +15,7 @@ from omniocr.domain.errors import QueueError
 from omniocr.infrastructure.config import Settings
 from omniocr.ports.interfaces import IJobQueue, JobState, JobStatus
 
-from editions.common.worker import failure_reason, pages_summary
+from editions.common.worker import done_status, failure_reason
 
 _LOG = logging.getLogger("omniocr.server.queue")
 
@@ -83,8 +83,7 @@ class RqJobQueue(IJobQueue):
             name = str(getattr(raw, "value", raw))
             state = _STATES.get(name)
             if state is JobState.DONE:
-                total, failed = pages_summary(job.return_value())
-                return JobStatus(state, pages_total=total, pages_failed=failed)
+                return done_status(job.return_value())
             if state is JobState.FAILED:
                 if name == "failed":
                     result = job.latest_result()

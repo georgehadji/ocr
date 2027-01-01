@@ -217,6 +217,7 @@ retried. See [docs/ENGINE_ACCURACY.md](docs/ENGINE_ACCURACY.md).
 |---|---|
 | stdout | With `--json`, exactly one JSON document — safe to pipe to `jq`. |
 | stderr | All progress and diagnostics, in every mode. |
+| warnings | `warnings` in the JSON, and stderr: words read outside every line (`unplaced_text`, not in the output) and an engine that failed beside another (`engine_failed`). They do not change the exit code. |
 | exit `0` | Ran with no page failures. **Not a claim of accuracy** — OCR always has an error rate. |
 | exit `1` | Pipeline or export failed. Partial output may exist; check `failures`. |
 | exit `2` | Bad arguments or missing input. |
