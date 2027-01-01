@@ -4,6 +4,10 @@
 **Source:** Code Review & Performance Audit + UX Optimization Plan
 **Status:** Living document — update with each delivery milestone
 
+> **Note (2027-01-01).** Two items no longer match the code. The job stores (`InMemoryJobStore`, `SQLiteJobStore`,
+> `RedisJobStore`) are gone: job state is in Redis or the Celery result backend, and a run does not resume. And
+> `SearchablePdfExporter` keeps the source PDF after an export (C4), so that it can export more than once.
+
 ---
 
 ## 1. Executive Summary

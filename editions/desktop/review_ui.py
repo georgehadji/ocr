@@ -4,10 +4,6 @@ Run from the repository root:
 
     pip install -e ".[desktop,pdf,kraken,opencv,docx]"
     streamlit run editions/desktop/review_ui.py
-
-Keyboard shortcuts:
-    ← →        prev/next page
-    Ctrl+S     save session
 """
 
 from __future__ import annotations

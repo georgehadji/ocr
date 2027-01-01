@@ -26,8 +26,9 @@ model reading the wrong typeface produces them and a right one does not.
 
 **These weights are shipped, not measured.** ENHANCEMENT_PLAN A6 says to
 re-tune them against the A1 corpus once A8's real lexicon lands, and to record
-the tuned values in an ADR. Against the current ~50-word bundled lexicons the
-hit rate is close to noise and the score collapses toward confidence alone.
+the tuned values in an ADR. The lexicon has landed (three word lists with about
+2.46 million lines in all); the tuning has not been done. The weights date from
+lists of about 50 words, where the hit rate was close to noise.
 Treat a bake-off result as better than a blind default, not as a measurement.
 """
 

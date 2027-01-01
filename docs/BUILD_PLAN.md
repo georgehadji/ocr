@@ -103,6 +103,9 @@ A minimal `Result[T, E]` (`Ok`/`Err`) in `domain/result.py`, plus a `PipelineErr
 `EngineRun(engine, model_ref, model_hash, params, timestamp)` and `ModelRef` attached to every `OCRLine`. This is what makes output **auditable and reproducible** (§1.6): an exported page can answer "which engine+model produced this character, at what confidence." Corrections are stored as a **separate `Suggestion` layer** (`suggestions.py`) that references a line by id and never edits it — the Memento-like separation is what enforces suggest-only post-correction structurally, not just by discipline.
 
 ### 4.4 Ingest — lazy streaming, checkpointed
+
+> **Note (2027-01-01).** `IJobStore` and the checkpoints here and in §4.14 are gone: an interrupted run starts again.
+
 PyMuPDF (`fitz`) yields pages as a **generator** at ~300 DPI; the worker consumes in bounded batches (Producer–Consumer) so a 2000-page book never lands in memory at once (ARCHITECTURE.md §3.1). A **Memento** checkpoint (last completed page + partial results) is persisted after each batch via `IJobStore`, making jobs resumable after interruption. Port: `IPageSource.stream(document) -> Iterator[RawPage]`.
 
 ### 4.5 Preprocess — composable filters

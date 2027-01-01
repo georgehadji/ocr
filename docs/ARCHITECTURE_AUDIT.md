@@ -5,6 +5,10 @@
 **Audit date:** 2026-08-02 · **remediation re-audit:** 2026-08-05
 **Supersedes:** the 2026-07-27 audit (see *Supersession* — three of its findings were `[FALSE]`)
 
+> **Note (2027-01-01).** The job stores named below (`IJobStore`, `InMemoryJobStore`, `SQLiteJobStore`,
+> `RedisJobStore`) and the checkpoints are gone. Job state is in Redis (server) or the Celery result backend (cloud),
+> and an interrupted run starts again from its first page.
+
 > ## Score: 7 → 9.5 / 10
 >
 > Every HIGH violation is closed, and each is now mechanically gated rather

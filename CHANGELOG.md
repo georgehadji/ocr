@@ -8,6 +8,15 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ## [Unreleased]
 
+### Changed — the documentation matches the code
+
+- `README.md` describes the corpus folder and the baseline file of `omniocr eval`, the options `--calamari-model`,
+  `--proofread` and `--proofread-models`, more JSON keys, and how to run the slow tests.
+- `docs/RUNBOOK.md` lists all settings of the server and cloud editions, the fonts that the searchable PDF looks for,
+  and what to do about a cut-off answer and a missing baseline entry.
+- `docs/ARCHITECTURE.md` and `docs/DOCUMENT_STRUCTURE.md` describe the current preprocessing, export and running-head
+  rules. Older plans and audits stay as they were, with a short note where they no longer match.
+
 ### Changed — small fixes in the command line, the settings and the vision model reader
 
 - `omniocr eval --baseline` no longer passes when the file has no entry for a script that was evaluated. It names those

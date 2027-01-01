@@ -48,6 +48,13 @@ API: http://localhost:8000/docs
 | `OMNIOCR_VLM_API_KEY` | — | Desktop review UI and `omniocr run --proofread`. OpenRouter API key. In the UI that model is asked when it is the only one set, or when Unlimited-OCR fails |
 | `OMNIOCR_VLM_API_URL` | OpenRouter | Desktop review UI and `--proofread`. OpenAI-compatible address that gets the page images instead of OpenRouter. `--proofread` then needs no key |
 | `OMNIOCR_PROOFREAD_MODELS` | — | CLI and desktop review UI. The two models of `omniocr run --proofread`: `A,B`, or `A,A` for one model reading twice. Setting it sends nothing; the flag does. The review UI shows the stored answers of these models, and leaves out its cloud page reader |
+| `OMNIOCR_TESSERACT_LANGUAGE` | `grc+ell+eng` | Server, cloud and desktop review UI. Tesseract language packs. The CLI uses `--lang` instead |
+| `OMNIOCR_KRAKEN_MODEL_PATH` | manifest default | Server, cloud and desktop review UI. Path of the Kraken `.mlmodel`. The CLI uses `--model` instead |
+| `OMNIOCR_REVIEWER` | the OS user | Desktop review UI. The name stored with each correction; set it on a shared account |
+| `OMNIOCR_API_KEYS` | — | Server and cloud. `key:tenant,key:tenant`. Without it every request is refused |
+| `OMNIOCR_ALLOWED_HOSTS` | `localhost,127.0.0.1` | Server and cloud. The `Host` names that the API answers to |
+| `OMNIOCR_CORS_ORIGINS` | — | Server and cloud. Web origins that may call the API from a browser |
+| `OMNIOCR_UPLOAD_DIR`, `OMNIOCR_RESULT_DIR` | `uploads`, `results` | Server and cloud. The API and the worker must see the same folders |
 | `OMNIOCR_APP_NAME` | `"omniocr"` | App identifier for logs |
 | `OMNIOCR_MAX_WORKERS` | `1` | Pages a server or cloud worker recognizes at once (1 = one after another). The CLI uses `--workers` instead |
 | `OMNIOCR_JOB_TIMEOUT_S` | `21600` (6 h) | Server and cloud. Longest run of one job. No new page starts in its last minute (last 10% of a limit under 10 minutes), and the job fails with "the job reached its time limit" |
@@ -96,14 +103,18 @@ cached = CachingEngine(my_engine, max_size=128, ttl=3600)
 | `Image is not bi-level` | Wrong PIL mode | Fixed in code — reinstall if using old version |
 | `Kraken layout segmentation failed` | Kraken not installed | `pip install -e ".[kraken]"` |
 | Upload > 200 MB | Streamlit default limit | Already configured for 2 GB — check `.streamlit/config.toml` |
-| `VLM extraction failed` | Missing or invalid API key | Check `OMNIOCR_VLM_API_KEY` |
-| Searchable PDF fails | Missing font | Auto-detects system font — install Arial or Gentium Plus |
+| `VLM extraction failed` with `HTTP Error 401` | Missing or invalid API key | Check `OMNIOCR_VLM_API_KEY` |
+| `VLM extraction failed` with `the answer was cut off` | The page is too long for one answer | Nothing to repair: the engines' text stays, and the doubtful lines are flagged `vlm_unavailable` |
+| `omniocr eval` exits with 2 and `not checked, no entry in …` | The baseline file has no entry for that script | Add one entry for each script, not for each page (README, "Measure an engine") |
+| Searchable PDF fails | No font with Greek letters found | Install Arial, Liberation Sans or DejaVu Sans; the exporter looks for these in the usual system folders |
 
 ## Monitoring
 
 - Pipeline logs: `structlog` with `pipeline_start`, `page_completed`, `page_failed`
 - VLM: no per-request logging yet — use network proxy
-- Errors: all wrapped in `Result` types — no silent failures
+- Problems on a page: `page_failed`, `engine_failed`, `text_outside_lines`, `page_reader_failed`
+- Result of a run: `omniocr run --json` lists `failures`, `empty_pages` and `warnings`; the server and
+  cloud job status has its own counts
 - Coverage: `python -m pytest --cov=packages/omniocr`
 
 ### Metrics (server and cloud)

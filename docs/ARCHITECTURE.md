@@ -63,11 +63,11 @@ the accuracy driver; Tesseract is the fast baseline and searchable-PDF box sourc
 │                                                                                          │
 │  INGEST          PREPROCESS        LAYOUT + LINE SEG      SCRIPT DETECT & ROUTE           │
 │  PyMuPDF         OpenCV            Kraken baseline seg;   modern | polytonic | ancient    │
-│  page-stream     deskew, denoise, region classify        | byz_print | pontian | mixed   │
-│  large PDFs      Sauvola binarize  (main / apparatus /            │                       │
-│  + job queue     (keep grayscale   scholia / running            routes each line          │
-│  (Celery/RQ),    copy for later    head), reading order          ▼                       │
-│  resumable       VLM use)                 │             RECOGNITION BANK                   │
+│  page-stream     grayscale,       region classify        | byz_print | pontian | mixed   │
+│  large PDFs      despeckle;        (main / apparatus /            │                       │
+│  + job queue     Otsu/Sauvola only scholia / running            routes each line          │
+│  (Celery/RQ)     with --variants   head), reading order          ▼                       │
+│                                           │             RECOGNITION BANK                   │
 │                                           └────────────►  ├─ Tesseract  (ell/grc, boxes)  │
 │                                                           └─ Kraken     (.mlmodel, driver)│
 │                                                                   │                       │
@@ -115,9 +115,10 @@ the accuracy driver; Tesseract is the fast baseline and searchable-PDF box sourc
    are usable — see
    [TEXT_LAYER_PLAN.md](TEXT_LAYER_PLAN.md) for the measurements. The page is
    still rasterised either way: the human reviews text against the image.
-2. **Preprocess** (`IImageProcessor`) — per-engine: Sauvola/adaptive binarization for
-   Tesseract; light-touch grayscale kept for Kraken and any VLM call. Deskew, denoise,
-   optional dewarp.
+2. **Preprocess** (`IImageProcessor`) — grayscale, then despeckle, the same image for every
+   engine. Otsu and Sauvola binarization run only as the extra images of `--variants`. Deskew
+   made the measured pages worse and is not used ([ENGINE_ACCURACY.md](ENGINE_ACCURACY.md)). A VLM
+   gets the page as ingested.
 3. **Layout + line segmentation** — Kraken's trainable baseline segmenter (or PaddleOCR
    PP-Structure) produces ordered line polygons and classifies regions. Reading order is
    essential for critical editions (main text vs apparatus criticus vs scholia).
@@ -131,7 +132,7 @@ the accuracy driver; Tesseract is the fast baseline and searchable-PDF box sourc
    step 7 (`application/proofreading.py`); this replaces the cloud model of this step.
    Only the CLI asks for the readings. It stores them, and the review UI reads the stored ones.
 7. **Post-correct** — see §5. Faithful = suggest-only.
-8. **Human review** — corrections stored as ground truth (ALTO/PAGE) — also v2 training fuel.
+8. **Human review** — corrections are stored in `~/.omniocr/corrections.db`, and training reads them.
 9. **Export** — see §6.
 
 ---
@@ -170,7 +171,9 @@ only in **which engines the composition root wires up**.
 Faithful mode = **every step below suggests or validates; none rewrites silently.**
 
 - **NFC normalization** — Unicode hygiene only (`unicodedata.normalize('NFC', …)`), never an
-  orthographic change. Handle precomposed ↔ decomposed polytonic.
+  orthographic change. A line that is not in NFC gets a *suggestion* (`unicode_nfc`). Text from
+  Calamari, Unlimited-OCR and a PDF's own text layer is already NFC when it arrives; text from
+  Tesseract and Kraken stays as the engine gave it.
 - **Diacritic validation** — flag impossible breathing/accent combinations; resolve the
   context-dependent ϊ/ϋ (diaeresis vs diphthong) as a *suggestion*.
 - **Ligature / abbreviation expansion** — a mapping table (ϗ→καί, ligatured ου/καί,
@@ -191,10 +194,10 @@ Faithful mode = **every step below suggests or validates; none rewrites silently
 | Format | Library | Notes |
 |--------|---------|-------|
 | **Searchable PDF** | PyMuPDF / ocrmypdf-style overlay | Invisible text layer **over the original page image** (faithful + archival). NB: the prototype `ocr.py` draws text on a blank canvas — must overlay the image. |
-| **DOCX** | python-docx | Use a Byzantine-capable font — **New Athena Unicode / Gentium Plus**, and **Athena Ruby** for Byzantine characters. (Prototype uses Palatino Linotype — insufficient glyph coverage.) |
+| **DOCX** | python-docx | The font is Cambria; `DocxExporter(font_name=…)` takes another, for example **New Athena Unicode**, **Gentium Plus** or, for Byzantine characters, **Athena Ruby**. The reader's computer needs the font. |
 | **Markdown** | reconstructed from layout | Headings/columns from region classification. |
-| **TXT** | plain | NFC-normalized. |
-| **ALTO-XML / PAGE-XML** | lxml | Positional, faithful, round-trippable; scholarly archival standard and v2 training input. |
+| **TXT** | plain | The text as it is in the lines; no normalization. |
+| **ALTO-XML / PAGE-XML** | `xml.etree` (`lxml` only in the tests) | Valid ALTO 4.4 and PAGE 2019-07-15. Positional, faithful, round-trippable; scholarly archival standard and v2 training input. |
 
 ---
 
@@ -204,8 +207,8 @@ Dependencies point inward: `interfaces (UI/API) → infrastructure → applicati
 
 - **domain** — immutable models: `OCRBlock`, `OCRLine`, `OCRParagraph`, `DocumentStructure`,
   `TenantContext`. Frozen dataclasses.
-- **interfaces (ports)** — `IImageProcessor`, `IOCREngine`, `IOCRStrategy`, `ILayoutAnalyzer`,
-  `IExporter`, `ILexicon`, `IModelExporter`.
+- **interfaces (ports)** — `IImageProcessor`, `IOCREngine`, `ILayoutAnalyzer`,
+  `IExporter`, `ILexicon` and others; `ports/interfaces.py` has the full list.
 - **engines / services (adapters)** — concrete Tesseract/Kraken/Paddle/VLM engines, the
   router, reconciler, post-corrector, exporters.
 - **composition roots** — one per edition, wiring ports to adapters:
@@ -237,7 +240,8 @@ Dependencies point inward: `interfaces (UI/API) → infrastructure → applicati
   map everything into `domain` dataclasses; inject engines via `interfaces` ports.
 - **Async / queues**: CPU-bound OCR runs off the request loop via `asyncio.to_thread`,
   `ThreadPoolExecutor`, or the edition's task queue (Celery/RQ).
-- **Encoding**: normalize all final text with `unicodedata.normalize('NFC', …)`.
+- **Encoding**: compare text in NFC (`unicodedata.normalize('NFC', …)`). The exporters do not
+  normalize; a line that is not in NFC gets a suggestion (§5).
 - **Faithfulness**: no stage silently alters recognized text; corrections are suggestions.
 - **Typing**: strict; avoid `Any`/`cast` suppression; use explicit type guards.
 

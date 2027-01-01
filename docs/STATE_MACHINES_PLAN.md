@@ -1,7 +1,7 @@
 # Implicit State Machines — Discovery and Remediation Plan
 
 **Date:** 2026-11-11
-**Status:** Proposed — nothing implemented yet
+**Status:** Proposed — nothing implemented yet *(2026-11-11; the "outcome" notes below say what was done since)*
 **Branch at survey:** `feat/page-workers` (`f36040f`)
 **Scope:** `packages/omniocr`, `editions/*`, `scripts/`, `prototype/` (reference only)
 
@@ -310,6 +310,10 @@ Each block: **target model → fix → UX / DX / AX gain → tests → files**.
 > always wins. Neither needed a code change. `SaveState` / `LineStatus` enums were
 > dropped as over-engineering: one `dirty` flag and the existing two dicts carry the
 > same information.
+>
+> **Note (2027-01-01):** the store now has a `document_id`, and `all_accepted()` returns only the newest
+> revision of each line (`latest_revisions` in `domain/corrections.py`). A line is a box on a page of a document,
+> not a `line_id`. So the deferral above, and defect 6 in §1, are out of date.
 
 ### 4.4 M6 + M7 + M14 — Page outcome and events (🟠, Phase 3)
 

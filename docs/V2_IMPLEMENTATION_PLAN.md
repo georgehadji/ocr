@@ -17,6 +17,10 @@ Binding constraints, inherited and unchanged:
 
 ---
 
+> **Note (2027-01-01).** The code has moved on from the sketches below. `Correction` also has a `document_id`; the
+> reading methods of `ICorrectionStore` return a `Result`, and only the newest revision of a line counts; `IJobStore`
+> is gone. `domain/corrections.py` and `ports/interfaces.py` have the current form.
+
 ## 1. What already exists
 
 v2 extends a working hexagon. Existing surface that must not be broken:

@@ -61,7 +61,7 @@ extra, so a minimal install stays small.
 | `pdf` | PDF page rendering and streaming ingest (PyMuPDF) |
 | `tesseract` | Tesseract recognition and word boxes |
 | `kraken` | Kraken segmentation and recognition — the accuracy driver |
-| `opencv` | Sauvola binarization and preprocessing |
+| `opencv` | Preprocessing: grayscale, despeckle, and the binarizations of `--variants` |
 | `docx` | DOCX export |
 | `vlm` | Vision-language second opinion (stdlib only, no new deps) |
 | `calamari` | Calamari extra voter (`--calamari-model`) — **GPLv3**, subprocess-isolated |
@@ -139,7 +139,7 @@ omniocr run book.pdf --max-pages 5 --json
 | `--lang` | `grc+ell+eng` | Tesseract language pack |
 | `--model` | manifest default | Kraken `.mlmodel` path |
 | `--model-select` | `default` | `default` trusts `models/manifest.json`; `bakeoff` probes every bundled model on the first page and keeps the best. Ignored with `--model` |
-| `--variants N` | `1` | Recognize each page from N differently binarized images and offer the word-level merge for review; each variant multiplies recognition time |
+| `--variants N` | `1` | `1`, `3` or `4`. Recognize each page from N differently binarized images and offer the word-level merge for review; each variant multiplies recognition time |
 | `--no-text-layer` | off | Recognize every PDF page, even where it has a usable embedded text layer |
 | `--structure` | off | Reconstruct paragraphs, join hyphens, mark running heads |
 | `--keep-running-heads` | off | Export running heads and page numbers too. By default they are left out, and the run says how many. A head is recognized because it repeats on nearby pages |
@@ -149,6 +149,9 @@ omniocr run book.pdf --max-pages 5 --json
 | `--json` | off | One JSON document on stdout |
 | `--org` / `--user` | `cli` | Tenant organization and user ids recorded for provenance |
 | `--unlimited-ocr-url URL` | off | Ask Unlimited-OCR-2 at this OpenAI-compatible endpoint about pages where the engines disagree; its readings are suggestions, never exported (`kraken`/`ensemble`, `polytonic`/`ancient`/`byzantine` only) |
+| `--calamari-model GLOB` | off | Add Calamari as a voter, see below (same limits) |
+| `--proofread` | off | Have two vision models compare every line with the print, see below (same limits). **Sends page images and text to a provider** |
+| `--proofread-models A,B` | `OMNIOCR_PROOFREAD_MODELS` | The two models for `--proofread`; `A,A` has one model read twice |
 
 ### Optional: Calamari as an extra voter
 
@@ -220,10 +223,13 @@ retried. See [docs/ENGINE_ACCURACY.md](docs/ENGINE_ACCURACY.md).
 | stderr | All progress and diagnostics, in every mode. |
 | warnings | `warnings` in the JSON, and stderr: words read outside every line (`unplaced_text`, not in the output), an engine that failed beside another (`engine_failed`), characters without a meaning in the PDF's own text (`unusable_characters`), and characters that ALTO, PAGE and DOCX files cannot hold (`replaced_characters`). They do not change the exit code. |
 | running heads | The output leaves out running heads and page numbers. `running_heads` in the JSON, and stderr, list each one with its page: check them, because a line that repeats need not be a head. `--keep-running-heads` keeps them. |
+| other JSON keys | `failures` (pages that could not be read), `empty_pages` (pages without text), and `engines` (each with its device and circuit breaker state). `omniocr doctor --json` has `problems`, and `model_notes` about promoted models. |
 | exit `0` | Ran with no page failures. **Not a claim of accuracy** — OCR always has an error rate. |
 | exit `1` | Pipeline or export failed. Partial output may exist; check `failures`. |
 | exit `2` | Bad arguments or missing input. |
 | exit `3` | Environment problem — missing engine, language pack, or model. |
+
+`omniocr eval` uses the same codes; see [Measure an engine](#measure-an-engine) for its baselines.
 
 ---
 
@@ -241,6 +247,31 @@ had never seen, the ensemble scores **0.028 CER** with it.
 per-variety numbers.
 
 Tesseract remains the fast baseline and the source of word boxes for searchable PDF.
+
+### Measure an engine
+
+`omniocr eval` reads each page image in one split of a corpus, and compares the result with the
+text file of the same name:
+
+```
+my-corpus/
+  test/                 # or dev/, train/; choose with --split
+    polytonic-1.png     # the name starts with the script
+    polytonic-1.txt     # the correct text
+```
+
+```bash
+omniocr eval --corpus my-corpus --split test --engine kraken --json
+omniocr eval --corpus my-corpus --baseline baseline.json --tolerance 0.01
+```
+
+`--corpus` is `corpus` by default, a folder that this repository does not have. `tests/corpus` has no
+split folders, so `eval` finds no pages there; the test suite reads it directly.
+
+A baseline file has one entry for each **script**, not for each page:
+`{"polytonic": {"cer": 0.05, "wer": 0.2}}`. Exit `1` means that a script is worse than its entry.
+Exit `2` means that none is worse, but a script that was evaluated has no entry; `not_in_baseline` in the
+JSON and stderr name it.
 
 ---
 
@@ -267,7 +298,7 @@ never kills the job. There is no checkpoint/resume: an interrupted run starts ov
 ```
 INGEST         PyMuPDF page streaming
      ↓
-PREPROCESS     Grayscale → optional Sauvola binarization
+PREPROCESS     Grayscale → despeckle (Otsu and Sauvola only with --variants)
      ↓
 LAYOUT         Kraken pageseg, falling back to Tesseract when it returns zero lines
      ↓
@@ -359,24 +390,26 @@ Full design of record: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Development
 
-401 tests across 56 files. Every gate below runs in CI on Ubuntu and Windows,
-Python 3.11 and 3.12.
+The tests run in CI on Ubuntu and Windows with Python 3.11 and 3.12, as do the other gates
+below.
 
 ```bash
 python -m pytest                                   # full suite
 python -m pytest --cov=packages/omniocr/src/omniocr --cov-fail-under=80
 ruff check packages tests editions scripts
 ruff format --check packages tests editions scripts
-mypy --strict --ignore-missing-imports packages/omniocr/src
+mypy --strict --ignore-missing-imports --python-version 3.11 packages/omniocr/src
+mypy --strict --ignore-missing-imports --python-version 3.11 --explicit-package-bases editions scripts
 python scripts/check_license_isolation.py          # GPL containment
 python scripts/check_layering.py                   # hexagonal boundaries
+python scripts/gen_state_docs.py --check           # docs/STATE_MACHINES.md is current
 python -m pytest tests/test_regression.py          # CER/WER regression gate
 python -m bandit -r packages/omniocr/src/omniocr -s B101
 python -m pip_audit --ignore-vuln GHSA-rr9w-vmjp-9cg9  # why: see ci.yml
 ```
 
-Slow tests (Kraken inference, training) are marked and excluded by default:
-`pytest -m slow` to include them.
+Slow tests (Kraken inference, training) are skipped by default: `pytest --runslow`
+includes them, and `pytest --runslow -m slow` runs only them.
 
 The suite covers unit, property-based (Hypothesis), port-contract, end-to-end, and CER
 regression layers. Faithfulness is machine-checked: a change that mutates recognized

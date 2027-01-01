@@ -3,9 +3,12 @@
 Usage::
 
     python scripts/train_kraken.py \\
-        --corpus tests/corpus --document book.pdf \\
+        --corpus my-corpus --document book.pdf \\
         --output-dir ./training_output \\
         --epochs 10
+
+``--corpus`` needs a ``test/`` folder with page images and their ``.txt`` files;
+``tests/corpus`` has none.
 
 Requires: ``kraken``, ``Pillow``, (optional) ``mlflow``.
 """

@@ -250,7 +250,7 @@ def create_ensemble_pipeline(
     cloud VLM is asked only when it is alone or Unlimited-OCR fails.
 
     The VLM endpoint and model
-    default to ``vlm.DEFAULT_API_URL`` / ``vlm.DEFAULT_VLM_MODEL`` (OpenRouter)
+    default to ``vlm.DEFAULT_API_URL`` / ``vlm.DEFAULT_MODEL`` (OpenRouter)
     — set ``vlm_api_url`` to use a different OpenAI-compatible provider. The
     defaults are not restated here: this root previously hardcoded an OpenAI
     fallback URL while passing an OpenRouter model id, which sent

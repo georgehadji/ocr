@@ -50,7 +50,8 @@ core with `pip install -e ".[dev,docx]"` plus the extras you need (`tesseract`, 
   `docs/STATE_MACHINES.md` is generated, never hand-edited. Plan:
   `docs/STATE_MACHINES_PLAN.md`. State values are frozen contracts (HTTP `status`, session /
   `promoted.json` keys, metrics labels, `--json` keys, `PageFailure.error_type`): add, never
-  rename. Change state only through `transition()`; regenerate the catalog with
+  rename. Check a state change with `transition()`, except in `CircuitBreakerEngine._move`, which
+  changes state under its own lock; regenerate the catalog with
   `python scripts/gen_state_docs.py`.
 - **Seeing state**: the circuit breaker logs `state_transition` (`engine`, `from_state`,
   `to_state`); `omniocr run --json` lists `engines` (`name`, `device`, `breaker`);
@@ -95,8 +96,8 @@ Kraken — the default recognizer — comes from PyPI, not a repo here.
    dialect coverage comes from a custom Pontian lexicon (suggest-only).
 4. **No engine/OpenCV/DB calls in UI or API controllers.** Map to `domain` dataclasses; inject
    engines through `interfaces` ports.
-5. **Normalize all output** with `unicodedata.normalize('NFC', …)` — as Unicode hygiene only,
-   never an orthographic change.
+5. **Compare text in NFC** (`unicodedata.normalize('NFC', …)`). Exporters do not normalize: a line
+   that is not in NFC gets a suggestion (`unicode_nfc`), never a silent change.
 6. **Offload blocking OCR** off the request loop (`asyncio.to_thread` / executors / the
    edition's Celery or RQ queue).
 7. **Strict typing** — avoid `Any`/`cast` suppression; use explicit type guards.
