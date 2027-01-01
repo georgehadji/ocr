@@ -13,7 +13,8 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 - For a Greek `--script`, a PDF page's own text is no longer used when its characters are unusable: at least 2% have no
   meaning (replacement characters, or private-use characters inside a word), or most letters are accented Latin, the sign
   of an old Greek encoding. The page is then recognized from its image, and the log names the page and the reason. A page
-  below 2% is used, with a warning that gives the number of such characters. Pages in plain Latin letters, such as a
+  below 2% is used, and gets a page warning with the number of such characters, in the review UI, on stderr and in
+  `--json` as `unusable_characters`. The server and cloud job status counts the page in `pages_warned`. Pages in plain Latin letters, such as a
   bibliography, keep their exact text.
 - With `--structure`, a hyphen next to a digit (`1821-` / `1825`) and two dashes at the end of a line no longer join the
   two lines into one word.

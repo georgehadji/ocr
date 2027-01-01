@@ -774,6 +774,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
             warnings.append(noted)
             if warning.kind is WarningKind.ENGINE_FAILED:
                 print(f"page {number}: an engine failed: {warning.message}", file=sys.stderr)
+            elif warning.kind is WarningKind.UNUSABLE_CHARACTERS:
+                print(f"page {number}: {warning.message}", file=sys.stderr)
         outside = [w.text for w in page.warnings if w.kind is WarningKind.UNPLACED_TEXT]
         if outside:
             print(

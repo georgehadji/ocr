@@ -290,6 +290,7 @@ class WarningKind(StrEnum):
 
     UNPLACED_TEXT = "unplaced_text"
     ENGINE_FAILED = "engine_failed"
+    UNUSABLE_CHARACTERS = "unusable_characters"
 
 
 @dataclass(frozen=True, slots=True)

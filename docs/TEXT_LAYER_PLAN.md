@@ -73,7 +73,8 @@ A page's embedded text is used **only** when all three hold:
 
 All checks fail **safe**: a rejected page is rasterised and recognized exactly as today.
 A page that G3 rejects is named in the log at INFO level, with the reason. A page that is used
-although some characters have no meaning is logged as a warning, with their number.
+although some characters have no meaning gets a page warning (`unusable_characters`) with
+their number. Its text is not changed.
 
 Both limits come from 30,162 pages of Greek PDFs that pass G1 and G2, counted on 2027-01-01:
 
@@ -83,7 +84,9 @@ Both limits come from 30,162 pages of Greek PDFs that pass G1 and G2, counted on
 * **Latin letters.** 1,609 pages have fewer than half Greek letters. Nearly all are
   foreign-language text, bibliographies and lists of names, and their text is exact, so plain
   Latin letters do not reject a page. An old font that puts Greek on plain Latin letters is not
-  detected. The accented Latin check rejects 1 of the 30,162 pages.
+  detected. The accented Latin check rejects 1 of the 30,162 pages. In all PDFs counted, Greek
+  or not, it rejects 78 pages: 49 with a broken encoding and 29 character tables or pages with
+  a few letters. None is ordinary accented prose.
 
 ### Order matters, for cost
 

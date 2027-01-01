@@ -662,6 +662,7 @@ def test_run_lists_warnings_and_still_exits_ok(tmp_path, capsys, monkeypatch) ->
             PageWarning(WarningKind.UNPLACED_TEXT, "read outside every line", "σχόλιον"),
             PageWarning(WarningKind.UNPLACED_TEXT, "read outside every line", "12"),
             PageWarning(WarningKind.ENGINE_FAILED, "kraken: down"),
+            PageWarning(WarningKind.UNUSABLE_CHARACTERS, "3 characters"),
         ),
     )
     source = tmp_path / "in.pdf"
@@ -684,9 +685,11 @@ def test_run_lists_warnings_and_still_exits_ok(tmp_path, capsys, monkeypatch) ->
         },
         {"page": 4, "type": "unplaced_text", "message": "read outside every line", "text": "12"},
         {"page": 4, "type": "engine_failed", "message": "kraken: down"},
+        {"page": 4, "type": "unusable_characters", "message": "3 characters"},
     ]
     assert "page 4: left out 2 words read outside every line: σχόλιον 12\n" in output.err
     assert "page 4: an engine failed: kraken: down\n" in output.err
+    assert "page 4: 3 characters\n" in output.err
 
 
 def test_run_exits_failure_when_every_page_is_blank(tmp_path, capsys, monkeypatch) -> None:

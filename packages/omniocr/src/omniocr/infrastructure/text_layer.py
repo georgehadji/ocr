@@ -39,7 +39,7 @@ Latin letters. The page looks right and the boxes are right, so only the charact
 show it. For a Greek ``script`` the layer is refused when ``UNUSABLE_SHARE_MAX`` of
 it has no meaning, or when most letters are accented Latin. Below that, recognizing
 the page would cost more characters than it saves, so the page is used and its
-unusable characters are logged. Plain Latin letters are no reason to refuse: nearly
+unusable characters become a page warning. Plain Latin letters are no reason to refuse: nearly
 all such pages are bibliographies or foreign-language text, and their text is exact.
 """
 
@@ -58,7 +58,9 @@ from omniocr.domain.models import (
     ModelRef,
     OCRBlock,
     OCRLine,
+    PageWarning,
     Script,
+    WarningKind,
     page_scoped_id,
 )
 
@@ -214,39 +216,44 @@ def _coverage(words: Sequence[Word], page_area: float) -> float:
     return covered / page_area
 
 
-def _unusable_characters(words: Sequence[Word]) -> tuple[int, int, int]:
-    """Counts for G3: characters without a meaning, letters, and accented Latin letters.
+def _unusable_characters(texts: Sequence[str]) -> int:
+    """How many characters of these words have no meaning.
 
-    A private-use character that stands alone is a list bullet from a symbol font.
+    A private-use character that stands alone is a list bullet from a symbol font,
+    unless the page holds nothing else.
     """
-    texts = [unicodedata.normalize("NFC", word[4]) for word in words]
-    broken = sum(
-        char == "\ufffd" or (len(text) > 1 and unicodedata.category(char) == "Co")
+    bullets = any(char.isalnum() for text in texts for char in text)
+    return sum(
+        char == "\ufffd"
+        or (unicodedata.category(char) == "Co" and not (bullets and len(text) == 1))
         for text in texts
         for char in text
     )
-    letters = [char for text in texts for char in text if char.isalpha()]
-    accented = sum("\u0080" <= char <= "\u024f" for char in letters)
-    return broken, len(letters), accented
 
 
 def _has_usable_characters(words: Sequence[Word], page_number: int) -> bool:
-    """G3, with the reason in the log."""
-    broken, letters, accented = _unusable_characters(words)
-    if broken and broken >= UNUSABLE_SHARE_MAX * (broken + letters):
-        problem = f"{broken} characters have no Unicode meaning, next to {letters} letters"
-    elif accented > ACCENTED_LATIN_MAX * letters:
-        problem = f"{accented} of {letters} letters are accented Latin, not Greek"
+    """G3, with the reason for a refusal in the log."""
+    texts = [unicodedata.normalize("NFC", word[4]) for word in words]
+    broken = _unusable_characters(texts)
+    letters = [char for text in texts for char in text if char.isalpha()]
+    accented = sum("\u0080" <= char <= "\u024f" for char in letters)
+    if broken and broken >= UNUSABLE_SHARE_MAX * (broken + len(letters)):
+        problem = f"{broken} characters have no Unicode meaning, next to {len(letters)} letters"
+    elif accented > ACCENTED_LATIN_MAX * len(letters):
+        problem = f"{accented} of {len(letters)} letters are accented Latin, not Greek"
     else:
-        if broken:
-            _LOG.warning(
-                "page %d: text layer used, but %d characters have no Unicode meaning",
-                page_number,
-                broken,
-            )
         return True
     _LOG.info("page %d: text layer not used, page recognized: %s", page_number, problem)
     return False
+
+
+def text_layer_warnings(lines: Sequence[OCRLine]) -> tuple[PageWarning, ...]:
+    """What a person should know about the lines taken from a page's text layer."""
+    broken = _unusable_characters([block.text for line in lines for block in line.blocks])
+    if not broken:
+        return ()
+    message = f"characters without a meaning in the PDF's own text: {broken}"
+    return (PageWarning(WarningKind.UNUSABLE_CHARACTERS, message),)
 
 
 def extract_text_layer(
@@ -346,4 +353,5 @@ __all__ = [
     "TEXT_COVERAGE_MIN",
     "UNUSABLE_SHARE_MAX",
     "extract_text_layer",
+    "text_layer_warnings",
 ]

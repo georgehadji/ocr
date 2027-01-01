@@ -16,22 +16,30 @@ import io
 import logging
 import unicodedata
 from types import SimpleNamespace
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 import pytest
 
 from omniocr.application.pipeline import PipelineOrchestrator
 from omniocr.application.post_correction import SuggestOnlyCorrector
 from omniocr.domain.errors import EngineError
-from omniocr.domain.models import AgreementTier, OCRBlock, OCRLine, Script, TenantContext
+from omniocr.domain.models import (
+    AgreementTier,
+    OCRBlock,
+    OCRLine,
+    Script,
+    TenantContext,
+    WarningKind,
+)
 from omniocr.domain.result import Ok, Result
-from omniocr.infrastructure.ingest import RENDER_DPI, DocumentPageSource
+from omniocr.infrastructure.ingest import RENDER_DPI, DocumentPageSource, ImagePage
 from omniocr.infrastructure.text_layer import (
     ACCENTED_LATIN_MAX,
     ENGINE_NAME,
     TEXT_COVERAGE_MIN,
     UNUSABLE_SHARE_MAX,
     extract_text_layer,
+    text_layer_warnings,
 )
 from omniocr.ports.interfaces import RawPage
 from omniocr.ports.lexicon import SetLexicon
@@ -210,17 +218,20 @@ class TestCharacterGate:
 
         assert [line.text for line in lines] == ["\uf0b7 λόγος"]
 
-    def test_the_share_of_unusable_characters_decides(
-        self, caplog: pytest.LogCaptureFixture
-    ) -> None:
+    def test_the_share_of_unusable_characters_decides(self) -> None:
         broken = round(UNUSABLE_SHARE_MAX * 100)
 
         too_many = _page_of("α" * (100 - broken) + "\ue037" * broken)
         few = _page_of("α" * (101 - broken) + "\ue037" * (broken - 1))
 
         assert extract_text_layer(too_many, 72, Script.MODERN) == ()
-        assert extract_text_layer(few, 72, Script.MODERN)
-        assert "page 7: text layer used, but 1 characters" in caplog.text
+        (warning,) = text_layer_warnings(extract_text_layer(few, 72, Script.MODERN))
+        assert warning.kind is WarningKind.UNUSABLE_CHARACTERS
+        assert warning.message.endswith(": 1")
+
+    def test_a_page_of_nothing_but_unusable_characters_is_refused(self) -> None:
+        for page in (_page_of("\ufffd\ufffd"), _page_of("\ue037", "\ue042")):
+            assert extract_text_layer(page, 72, Script.MODERN) == ()
 
     def test_the_share_of_accented_latin_letters_decides(self) -> None:
         most = round(ACCENTED_LATIN_MAX * 100)
@@ -233,11 +244,19 @@ class TestCharacterGate:
         "text",
         [
             "The printed books of Venice, 1821, pp. 12-18",
-            "Les éditions grecques imprimées à Venise, réédité en été",
+            "Les éditions grecques imprimées à Venise ont été réimprimées l'été",
+            "Die älteren Bücher wurden für die Märkte in Königsberg gedruckt",
+            "La impresión de los libros griegos empezó en España más tarde",
+            "Książki greckie były drukowane również później, według źródeł",
             "Příliš žluťoučký kůň úpěl ďábelské ódy",
+            "Những cuốn sách đầu tiên được in bằng tiếng Việt ở đây rất đẹp",
         ],
     )
-    def test_a_page_in_latin_letters_keeps_its_exact_text(self, text: str) -> None:
+    @pytest.mark.parametrize("change", [str.lower, str.upper])
+    def test_a_page_in_latin_letters_keeps_its_exact_text(
+        self, text: str, change: Callable[[str], str]
+    ) -> None:
+        text = change(text)
         lines = extract_text_layer(_page_of(*text.split()), 72, Script.ANCIENT)
 
         assert [line.text for line in lines] == [text]
@@ -246,6 +265,17 @@ class TestCharacterGate:
     def test_a_script_that_is_not_greek_is_not_judged(self, script: Script) -> None:
         assert extract_text_layer(_page_of("ôïõ"), 72, script)
         assert extract_text_layer(_page_of("ôïõ"), 72, Script.MODERN) == ()
+
+    @pytest.mark.parametrize("written", ["iso8859-7", "cp1253"])
+    @pytest.mark.parametrize("read", ["latin-1", "cp1252"])
+    @pytest.mark.parametrize("change", [str.lower, str.upper])
+    def test_greek_in_an_old_encoding_is_refused(
+        self, written: str, read: str, change: Callable[[str], str]
+    ) -> None:
+        text = change("Το βυζαντινόν μνημείον της Θεσσαλονίκης και η ιστορία του ναού, 1821")
+        words = text.encode(written).decode(read).split()
+
+        assert extract_text_layer(_page_of(*words), 72, Script.MODERN) == ()
 
     def test_a_page_of_numbers_has_no_letters_to_judge(self) -> None:
         assert extract_text_layer(_page_of("1821", "1825"), 72, Script.MODERN)
@@ -471,3 +501,15 @@ class TestPipeline:
         assert "not_in_empty_lexicon" in {s.reason for s in page.suggestions}
         # Suggest-only: the text itself is untouched (CLAUDE.md rule 1).
         assert all(line.text == GREEK_LINE for line in page.lines)
+
+
+def test_a_page_warning_reaches_the_document_and_the_text_is_unchanged() -> None:
+    lines = extract_text_layer(_page_of("α" * 99, "λό\ue037ος"), 72, Script.MODERN)
+    raw = ImagePage(7, b"", 100, 100, lines, text_layer_warnings(lines))
+
+    page = _orchestrator(_RecordingEngine())._process_page(raw, CONTEXT)
+
+    assert [(w.kind, w.message) for w in page.warnings] == [
+        ("unusable_characters", "characters without a meaning in the PDF's own text: 1")
+    ]
+    assert page.lines == lines and "λό\ue037ος" in page.lines[0].text

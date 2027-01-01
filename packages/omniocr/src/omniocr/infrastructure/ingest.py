@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from typing import Any, Iterator
 
 from omniocr.domain.errors import IngestError
-from omniocr.domain.models import OCRLine, Script, UnreadablePage
-from omniocr.infrastructure.text_layer import extract_text_layer
+from omniocr.domain.models import OCRLine, PageWarning, Script, UnreadablePage
+from omniocr.infrastructure.text_layer import extract_text_layer, text_layer_warnings
 
 # Render resolution for every PDF page entering the pipeline. Tesseract and
 # Kraken need this for box-grounded recognition; downstream consumers that do
@@ -73,6 +73,8 @@ class ImagePage:
     # ``RawPage`` protocol: that is structural with four implementations, and
     # only the PDF source can ever populate this.
     text_lines: tuple[OCRLine, ...] = ()
+    # What a person should know about ``text_lines``.
+    warnings: tuple[PageWarning, ...] = ()
 
 
 class DocumentPageSource:
@@ -137,7 +139,14 @@ class DocumentPageSource:
         text_lines = extract_text_layer(page, dpi, self._script) if self._text_layer else ()
         zoom = dpi / _PDF_POINTS_PER_INCH
         pixmap = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
-        return ImagePage(number, pixmap.tobytes("png"), pixmap.width, pixmap.height, text_lines)
+        return ImagePage(
+            number,
+            pixmap.tobytes("png"),
+            pixmap.width,
+            pixmap.height,
+            text_lines,
+            text_layer_warnings(text_lines),
+        )
 
     @staticmethod
     def _stream_image(document: bytes) -> Iterator[ImagePage | UnreadablePage]:
