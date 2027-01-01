@@ -319,6 +319,16 @@ def _default_output_path(source: Path, fmt: str) -> Path:
     return _OUTPUT_DIR / f"{source.stem}{_SUFFIX_BY_FORMAT.get(fmt, f'.{fmt}')}"
 
 
+def _page_suffix(orchestrator: PipelineOrchestrator, payload: bytes, max_pages: int | None) -> str:
+    """The suffix that fits a PAGE export: one page is XML, several are a ZIP archive."""
+    if max_pages is not None and max_pages <= 1:
+        return ".xml"
+    try:
+        return ".zip" if orchestrator.count_pages(payload) > 1 else ".xml"
+    except IngestError:
+        return ".xml"  # a document that cannot be opened: the run reports it
+
+
 def _resolve_model(explicit: str | None, script: Script | None = None) -> str:
     """Choose the Kraken model: explicit, else a promoted one for ``script``, else the manifest."""
     return resolve_kraken_model(explicit, _MODELS_DIR, script)
@@ -726,6 +736,23 @@ def _cmd_run(args: argparse.Namespace) -> int:
         print(str(exc), file=sys.stderr)
         return EXIT_ENVIRONMENT
 
+    if fmt == "page":
+        # Before any page is recognized: a ZIP archive named .xml, or the other
+        # way round, would fail in whatever reads it.
+        suffix = _page_suffix(orchestrator, payload, args.max_pages)
+        if args.out is None:
+            out = out.with_suffix(suffix)
+        elif out.suffix.lower() in {".xml", ".zip"} - {suffix}:
+            content = (
+                "several pages is a ZIP archive with one file for each page"
+                if suffix == ".zip"
+                else "one page is an XML file"
+            )
+            print(
+                f"a PAGE export of {content}: use --out {out.with_suffix(suffix)}", file=sys.stderr
+            )
+            return EXIT_USAGE
+
     context = TenantContext(
         organization_id=args.org, user_id=args.user, subscription_tier="desktop"
     )
@@ -811,6 +838,16 @@ def _cmd_run(args: argparse.Namespace) -> int:
     # A crash or full disk mid-write must not replace a previous good output
     # with a truncated one.
     write_atomic(out, exported.value)
+
+    if fmt in ("alto", "page", "docx"):
+        from omniocr.infrastructure.exporters import xml_warnings
+
+        for page in document.pages:
+            for warning in xml_warnings(page):
+                warnings.append(
+                    {"page": page.number, "type": str(warning.kind), "message": warning.message}
+                )
+                print(f"page {page.number}: {warning.message}", file=sys.stderr)
 
     line_count = sum(len(page.lines) for page in pages)
     suggestion_count = sum(len(page.suggestions) for page in pages)
@@ -905,7 +942,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--format",
         choices=sorted(set(_FORMAT_BY_SUFFIX.values()) | {"page"}),
         default=None,
-        help="override the format inferred from --out",
+        help="override the format inferred from --out; page writes one XML file for one page, "
+        "and a ZIP archive with one file for each page for several",
     )
     run.add_argument(
         "--engine",

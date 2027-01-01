@@ -1,13 +1,25 @@
 from __future__ import annotations
 
+import re
+from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING
 from xml.etree import ElementTree as ET  # nosec B405 - builds/writes XML here, never parses input
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from omniocr.domain.errors import ExportError
-from omniocr.domain.models import DocumentPage, DocumentStructure, ParagraphRole, TenantContext
+from omniocr.domain.models import (
+    DocumentPage,
+    DocumentStructure,
+    FailureKind,
+    PageWarning,
+    ParagraphRole,
+    TenantContext,
+    WarningKind,
+)
 from omniocr.domain.result import Err, Ok, Result
 from omniocr.infrastructure.ingest import is_pdf
+from omniocr.infrastructure.text_layer import ENGINE_NAME as TEXT_LAYER_ENGINE
 from omniocr.ports.interfaces import IExporter
 
 if TYPE_CHECKING:
@@ -18,6 +30,29 @@ if TYPE_CHECKING:
 def _failure_notes(page: DocumentPage) -> list[str]:
     """One note per failure on ``page``; a failed page has no text, so every format says so."""
     return [f"Page {page.number} could not be read: {failure.message}" for failure in page.failures]
+
+
+# Everything outside the ``Char`` production of XML 1.0.
+_XML_FORBIDDEN = re.compile("[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+
+
+def xml_safe(text: str) -> str:
+    """``text`` with U+FFFD for each character that an XML file cannot hold."""
+    return _XML_FORBIDDEN.sub("\ufffd", text)
+
+
+def xml_warnings(page: DocumentPage) -> tuple[PageWarning, ...]:
+    """Say how many characters of ``page`` the ALTO, PAGE and DOCX exports replace."""
+    count = sum(len(_XML_FORBIDDEN.findall(line.text)) for line in page.lines)
+    if not count:
+        return ()
+    message = f"characters that XML does not allow, written as U+FFFD: {count}"
+    return (PageWarning(WarningKind.REPLACED_CHARACTERS, message),)
+
+
+def _comments(page: DocumentPage) -> list[str]:
+    """The failure notes as XML comments, which hold neither ``--`` nor a final ``-``."""
+    return [f" {re.sub('-(?=-)', '- ', xml_safe(note))} " for note in _failure_notes(page)]
 
 
 class PlainTextExporter(IExporter):
@@ -105,6 +140,7 @@ class AltoXmlExporter(IExporter):
                         "HEIGHT": str(page.height),
                     },
                 )
+                alto_page.extend(ET.Comment(text) for text in _comments(page))
                 print_space = ET.SubElement(
                     alto_page,
                     "PrintSpace",
@@ -115,6 +151,10 @@ class AltoXmlExporter(IExporter):
                         "HEIGHT": str(page.height),
                     },
                 )
+                if not page.lines:
+                    continue
+                # PrintSpace holds blocks, and only a block holds lines.
+                block = ET.SubElement(print_space, "TextBlock", {"ID": f"block-{page.number}"})
                 for line in page.lines:
                     attrs = {
                         "ID": line.id,
@@ -141,13 +181,13 @@ class AltoXmlExporter(IExporter):
                                 "MODEL_HASH": line.provenance.model_hash,
                             }
                         )
-                    text_line = ET.SubElement(print_space, "TextLine", attrs)
+                    text_line = ET.SubElement(block, "TextLine", attrs)
                     ET.SubElement(
                         text_line,
                         "String",
                         {
                             "ID": f"{line.id}-text",
-                            "CONTENT": line.text,
+                            "CONTENT": xml_safe(line.text),
                             "WC": f"{line.confidence.value / 100:.6f}",
                         },
                     )
@@ -157,78 +197,117 @@ class AltoXmlExporter(IExporter):
 
 
 class PageXmlExporter(IExporter):
-    """Export positional OCR as PAGE-XML for archival and training workflows."""
+    """Export positional OCR as PAGE-XML for archival and training workflows.
+
+    A PAGE file describes one page. A document of one page is that file, and a
+    document of several pages is a ZIP archive with one file for each page.
+    """
 
     def export(
         self, document: DocumentStructure, context: TenantContext
     ) -> Result[bytes, ExportError]:
         try:
-            root = ET.Element(
-                "PcGts",
-                {"xmlns": "http://schema.primaresearch.org/PAGE/gts/pagecontent/2019-07-15"},
-            )
-            for page in document.pages:
-                page_element = ET.SubElement(
-                    root,
-                    "Page",
-                    {
-                        "imageWidth": str(page.width),
-                        "imageHeight": str(page.height),
-                        "imageFilename": f"page-{page.number}",
-                    },
-                )
-                text_region = ET.SubElement(
-                    page_element, "TextRegion", {"id": f"region-{page.number}"}
-                )
-                for line in page.lines:
-                    points = (
-                        f"{line.bbox.x},{line.bbox.y} "
-                        f"{line.bbox.right},{line.bbox.y} "
-                        f"{line.bbox.right},{line.bbox.bottom} "
-                        f"{line.bbox.x},{line.bbox.bottom}"
-                    )
-                    text_line = ET.SubElement(
-                        text_region,
-                        "TextLine",
-                        {
-                            "id": line.id,
-                            "regionType": line.region_type.value,
-                            "agreement": line.agreement.value,
-                        },
-                    )
-                    ET.SubElement(text_line, "Coords", {"points": points})
-                    if line.provenance is not None:
-                        user_defined = ET.SubElement(text_line, "UserDefined")
-                        ET.SubElement(
-                            user_defined,
-                            "UserAttribute",
-                            {"name": "engine", "value": line.provenance.engine},
+            if len(document.pages) == 1:
+                return Ok(_page_xml(document.pages[0]))
+            output = BytesIO()
+            # Names sort in page order, also past page 9999.
+            digits = max([4, *(len(str(page.number)) for page in document.pages)])
+            with ZipFile(output, "w") as archive:
+                for page in document.pages:
+                    name = f"page-{page.number:0{digits}d}"
+                    if _unread(page):
+                        _add_entry(
+                            archive,
+                            f"{name}-failed.txt",
+                            xml_safe("\n".join(_failure_notes(page))).encode(),
                         )
-                        ET.SubElement(
-                            user_defined,
-                            "UserAttribute",
-                            {
-                                "name": "model",
-                                "value": line.provenance.model_ref.model_name,
-                            },
-                        )
-                        ET.SubElement(
-                            user_defined,
-                            "UserAttribute",
-                            {"name": "modelHash", "value": line.provenance.model_hash},
-                        )
-                    unicode_element = ET.SubElement(text_line, "TextEquiv")
-                    ET.SubElement(
-                        unicode_element,
-                        "Unicode",
-                        {
-                            "conf": f"{line.confidence.value / 100:.6f}",
-                            "script": line.script.value,
-                        },
-                    ).text = line.text
-            return Ok(ET.tostring(root, encoding="utf-8", xml_declaration=True))
+                    else:
+                        _add_entry(archive, f"{name}.xml", _page_xml(page))
+            return Ok(output.getvalue())
         except (TypeError, ValueError, ET.ParseError) as exc:
             return Err(ExportError(f"PAGE-XML export failed: {exc}"))
+
+
+def _unread(page: DocumentPage) -> bool:
+    """Whether ``page`` failed, as opposed to a page on which no text was found."""
+    return not page.lines and any(
+        failure.error_type != FailureKind.EMPTY_PAGE for failure in page.failures
+    )
+
+
+def _add_entry(archive: ZipFile, name: str, content: bytes) -> None:
+    """Add one file with ``ZipInfo``'s fixed date, so equal input gives equal bytes."""
+    entry = ZipInfo(name)
+    entry.compress_type = ZIP_DEFLATED
+    archive.writestr(entry, content)
+
+
+def _page_xml(page: DocumentPage) -> bytes:
+    """One PAGE file. A page that failed has no ``Page`` element, only the reason."""
+    root = ET.Element(
+        "PcGts",
+        {"xmlns": "http://schema.primaresearch.org/PAGE/gts/pagecontent/2019-07-15"},
+    )
+    root.extend(ET.Comment(text) for text in _comments(page))
+    if not _unread(page):
+        page_element = ET.SubElement(
+            root,
+            "Page",
+            {
+                "imageWidth": str(page.width),
+                "imageHeight": str(page.height),
+                "imageFilename": f"page-{page.number}",
+            },
+        )
+        text_region = ET.SubElement(page_element, "TextRegion", {"id": f"region-{page.number}"})
+        for line in page.lines:
+            points = (
+                f"{line.bbox.x},{line.bbox.y} "
+                f"{line.bbox.right},{line.bbox.y} "
+                f"{line.bbox.right},{line.bbox.bottom} "
+                f"{line.bbox.x},{line.bbox.bottom}"
+            )
+            text_line = ET.SubElement(
+                text_region,
+                "TextLine",
+                {
+                    "id": line.id,
+                    "regionType": line.region_type.value,
+                    "agreement": line.agreement.value,
+                },
+            )
+            ET.SubElement(text_line, "Coords", {"points": points})
+            if line.provenance is not None:
+                user_defined = ET.SubElement(text_line, "UserDefined")
+                ET.SubElement(
+                    user_defined,
+                    "UserAttribute",
+                    {"name": "engine", "value": line.provenance.engine},
+                )
+                ET.SubElement(
+                    user_defined,
+                    "UserAttribute",
+                    {
+                        "name": "model",
+                        "value": line.provenance.model_ref.model_name,
+                    },
+                )
+                ET.SubElement(
+                    user_defined,
+                    "UserAttribute",
+                    {"name": "modelHash", "value": line.provenance.model_hash},
+                )
+            unicode_element = ET.SubElement(text_line, "TextEquiv")
+            ET.SubElement(
+                unicode_element,
+                "Unicode",
+                {
+                    "conf": f"{line.confidence.value / 100:.6f}",
+                    "script": line.script.value,
+                },
+            ).text = xml_safe(line.text)
+    data: bytes = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    return data
 
 
 class SearchablePdfExporter(IExporter):
@@ -328,6 +407,14 @@ class SearchablePdfExporter(IExporter):
                     for line in ocr_page.lines:
                         if not line.text:
                             continue
+                        # The page already shows this text; a second copy would
+                        # double every search hit. A line that the reviewer
+                        # changed has no provenance, so it is written.
+                        if (
+                            line.provenance is not None
+                            and line.provenance.engine == TEXT_LAYER_ENGINE
+                        ):
+                            continue
                         page_font = font_name
                         if any(ord(character) > 127 for character in line.text):
                             if unicode_font is None:
@@ -370,10 +457,7 @@ class SearchablePdfExporter(IExporter):
                 return Ok(result_bytes)
             finally:
                 pdf.close()
-                # Release the source PDF bytes to free memory after export.
-                self._source_pdf = b""
         except Exception as exc:
-            self._source_pdf = b""
             return Err(ExportError(f"searchable PDF export failed: {exc}"))
 
 
@@ -414,7 +498,7 @@ def _resolve_paragraph_style(doc: "DocxDocument", name: str) -> str:
 def _add_styled_run(paragraph: "Paragraph", text: str, font_name: str) -> None:
     from docx.oxml.ns import qn
 
-    run = paragraph.add_run(text)
+    run = paragraph.add_run(xml_safe(text))
     run.font.name = font_name
     run_rpr = run._element.get_or_add_rPr()
     run_rpr.get_or_add_rFonts().set(qn("w:eastAsia"), font_name)
@@ -430,8 +514,6 @@ class DocxExporter(IExporter):
         self, document: DocumentStructure, context: TenantContext
     ) -> Result[bytes, ExportError]:
         try:
-            from io import BytesIO
-
             from docx import Document
             from docx.oxml.ns import qn
 
@@ -479,4 +561,6 @@ __all__ = [
     "PageXmlExporter",
     "PlainTextExporter",
     "SearchablePdfExporter",
+    "xml_safe",
+    "xml_warnings",
 ]
