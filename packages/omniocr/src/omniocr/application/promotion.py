@@ -19,6 +19,10 @@ from omniocr.domain.training import EvaluationReport, ModelCandidate, PromotedMo
 class PromotionPolicy(Protocol):
     """Decide whether a candidate model should be promoted over its parent."""
 
+    def can_judge(self, parent_report: EvaluationReport) -> Result[None, PromotionRefused]:
+        """Refuse when no candidate could be promoted over this parent, whatever it scores."""
+        ...
+
     def decide(
         self,
         candidate: ModelCandidate,
@@ -51,30 +55,41 @@ class BeatsParentOnHeldOut:
         self._min_improvement_pct = min_improvement_pct
         self._min_sample_count = min_sample_count
 
+    def can_judge(self, parent_report: EvaluationReport) -> Result[None, PromotionRefused]:
+        """Rules 1, 2 and 4, which the parent's report alone can settle."""
+        enough = self._enough_evidence(parent_report)
+        return enough if isinstance(enough, Err) else _room_to_improve(parent_report)
+
+    def _enough_evidence(self, report: EvaluationReport) -> Result[None, PromotionRefused]:
+        # Rule 1: must be evaluated on TEST split
+        if report.evaluated_on != SplitName.TEST:
+            return Err(
+                PromotionRefused(
+                    f"evaluated on '{report.evaluated_on}', expected 'test'",
+                    RefusalReason.WRONG_SPLIT,
+                )
+            )
+
+        # Rule 2: minimum sample count
+        if report.sample_count < self._min_sample_count:
+            return Err(
+                PromotionRefused(
+                    f"sample count {report.sample_count} is below minimum {self._min_sample_count}",
+                    RefusalReason.TOO_FEW_SAMPLES,
+                )
+            )
+        return Ok(None)
+
     def decide(
         self,
         candidate: ModelCandidate,
         candidate_report: EvaluationReport,
         parent_report: EvaluationReport,
     ) -> Result[PromotedModel, PromotionRefused]:
-        # Rule 1: must be evaluated on TEST split
-        if candidate_report.evaluated_on != SplitName.TEST:
-            return Err(
-                PromotionRefused(
-                    f"evaluated on '{candidate_report.evaluated_on}', expected 'test'",
-                    RefusalReason.WRONG_SPLIT,
-                )
-            )
-
-        # Rule 2: minimum sample count
-        if candidate_report.sample_count < self._min_sample_count:
-            return Err(
-                PromotionRefused(
-                    f"sample count {candidate_report.sample_count} is below "
-                    f"minimum {self._min_sample_count}",
-                    RefusalReason.TOO_FEW_SAMPLES,
-                )
-            )
+        # Rules 1 and 2
+        enough = self._enough_evidence(candidate_report)
+        if isinstance(enough, Err):
+            return Err(enough.error)
 
         # Compute mean CER for both reports
         candidate_mean_cer = _mean_cer(candidate_report)
@@ -93,14 +108,10 @@ class BeatsParentOnHeldOut:
                     )
                 )
 
-        # Rule 4: a parent at 0 CER leaves no relative improvement to measure
-        if parent_mean_cer == 0.0:
-            return Err(
-                PromotionRefused(
-                    "parent mean CER is 0 — cannot compute relative improvement",
-                    RefusalReason.PARENT_CER_ZERO,
-                )
-            )
+        # Rule 4
+        room = _room_to_improve(parent_report)
+        if isinstance(room, Err):
+            return Err(room.error)
 
         # Rule 5: refuse if improvement is below threshold
         improvement_pct = (parent_mean_cer - candidate_mean_cer) / parent_mean_cer * 100.0
@@ -127,6 +138,18 @@ class BeatsParentOnHeldOut:
             checkpoint=candidate.path,
         )
         return Ok(promoted)
+
+
+def _room_to_improve(parent_report: EvaluationReport) -> Result[None, PromotionRefused]:
+    """Rule 4: a parent at 0 CER leaves no relative improvement to measure."""
+    if _mean_cer(parent_report) == 0.0:
+        return Err(
+            PromotionRefused(
+                "parent mean CER is 0 — cannot compute relative improvement",
+                RefusalReason.PARENT_CER_ZERO,
+            )
+        )
+    return Ok(None)
 
 
 def _mean_cer(report: EvaluationReport) -> float:

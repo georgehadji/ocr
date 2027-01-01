@@ -21,6 +21,15 @@ class RegressionBaseline:
             raise ValueError("regression metrics must not be negative")
 
 
+def normalize_for_scoring(text: str) -> str:
+    """NFC text with every run of whitespace as one space.
+
+    An engine's words are joined with single spaces, so a line break in the ground
+    truth is a matter of layout and not a reading error.
+    """
+    return unicodedata.normalize("NFC", " ".join(text.split()))
+
+
 def edit_distance(reference: Sequence[Token], hypothesis: Sequence[Token]) -> int:
     previous = list(range(len(hypothesis) + 1))
     for reference_index, reference_character in enumerate(reference, start=1):

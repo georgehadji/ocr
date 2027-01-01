@@ -16,11 +16,12 @@ from pathlib import Path
 from typing import Mapping
 
 from omniocr.application.ground_truth import (
+    PageKey,
     SampleSpecification,
     assemble_training_samples,
 )
 from omniocr.application.promotion import PromotionPolicy
-from omniocr.domain.errors import TrainingError
+from omniocr.domain.errors import PromotionRefused, TrainingError
 from omniocr.domain.models import EventType, ModelRef
 from omniocr.domain.result import Err, Ok, Result
 from omniocr.domain.training import TrainingOutcome, TrainingReport
@@ -59,9 +60,9 @@ class TrainingOrchestrator:
     """Orchestrate the full training lifecycle: corrections → promotion.
 
     Pipeline stages:
-        corrections → assemble samples → export training data → train
-        → evaluate candidate → evaluate parent → promotion policy
-        → register (or refuse)
+        corrections → assemble samples → evaluate parent (or refuse)
+        → export training data → train → evaluate candidate
+        → promotion policy → register (or refuse)
     """
 
     def __init__(
@@ -89,7 +90,7 @@ class TrainingOrchestrator:
     def run_training(
         self,
         parent_model: ModelRef,
-        page_images: dict[int, bytes],
+        page_images: Mapping[PageKey, bytes],
         output_dir: Path,
         hyperparameters: Mapping[str, str] | None = None,
         spec: SampleSpecification | None = None,
@@ -100,7 +101,8 @@ class TrainingOrchestrator:
             parent_model: The base model to fine-tune from. Its ``model_name``
                 is the path of its weights; the parent is evaluated through
                 the same engine factory as the candidate.
-            page_images: Map of page number → raw image bytes for cropping.
+            page_images: The image of each page to crop, by document and page
+                number. Corrections of any other document are left out.
             output_dir: Directory for intermediate and output artifacts.
             hyperparameters: Training hyperparameters passed to the trainer.
             spec: Sample eligibility specification.
@@ -124,7 +126,17 @@ class TrainingOrchestrator:
         params = dict(hyperparameters or {})
 
         # Stage 1: Collect accepted corrections
-        corrections = self._correction_store.all_accepted()
+        stored = self._correction_store.all_accepted()
+        if isinstance(stored, Err):
+            return Err(stored.error)
+        documents = {document for document, _ in page_images}
+        corrections = [c for c in stored.value if c.document_id in documents]
+        if len(corrections) < len(stored.value):
+            _LOG.warning(
+                "corrections_left_out (%s): %d are of no document given to this run",
+                run_id,
+                len(stored.value) - len(corrections),
+            )
         if not corrections:
             _LOG.warning("no accepted corrections available for training")
             self._publish(EventType.TRAINING_NO_CORRECTIONS, run_id)
@@ -149,13 +161,26 @@ class TrainingOrchestrator:
             self._publish(EventType.TRAINING_NO_SAMPLES, run_id)
             return Ok(TrainingReport(TrainingOutcome.NO_SAMPLES))
 
-        # Stage 3: Export training data to trainer format
+        # Stage 3: Evaluate the parent. A held-out set that cannot judge it cannot
+        # judge a candidate either, so stop before spending the training run.
+        parent_eval = self._evaluator.evaluate(
+            self._engine_factory(Path(parent_model.model_name)),
+            SplitName.TEST,
+        )
+        if isinstance(parent_eval, Err):
+            return Err(parent_eval.error)
+        parent_report = parent_eval.value
+        judgeable = self._promotion_policy.can_judge(parent_report)
+        if isinstance(judgeable, Err):
+            return self._refused(run_id, judgeable.error)
+
+        # Stage 4: Export training data to trainer format
         export_result = self._exporter.export(samples, output_dir / "training_data")
         if isinstance(export_result, Err):
             return Err(export_result.error)
         data_path = export_result.value
 
-        # Stage 4: Train the model
+        # Stage 5: Train the model
         train_result = self._trainer.train(
             data=data_path,
             parent=parent_model,
@@ -167,7 +192,7 @@ class TrainingOrchestrator:
         if candidate is None:
             return Err(TrainingError("trainer returned no candidate"))
 
-        # Stage 5 & 6: Evaluate candidate and parent
+        # Stage 6: Evaluate the candidate
         candidate_eval = self._evaluator.evaluate(
             self._engine_factory(candidate.path),
             SplitName.TEST,
@@ -175,20 +200,12 @@ class TrainingOrchestrator:
         if isinstance(candidate_eval, Err):
             return Err(candidate_eval.error)
 
-        parent_eval = self._evaluator.evaluate(
-            self._engine_factory(Path(parent_model.model_name)),
-            SplitName.TEST,
-        )
-        if isinstance(parent_eval, Err):
-            return Err(parent_eval.error)
-
         # Stage 7: Promotion policy decides
         # Both are Ok here — the Err branches returned above. Substituting a
         # zeroed EvaluationReport instead (as this once did) would feed the
         # promotion policy fabricated CERs and could promote a model that was
         # never actually evaluated.
         candidate_report = candidate_eval.value
-        parent_report = parent_eval.value
 
         decision = self._promotion_policy.decide(
             candidate=candidate,
@@ -196,13 +213,7 @@ class TrainingOrchestrator:
             parent_report=parent_report,
         )
         if isinstance(decision, Err):
-            _LOG.warning(
-                "promotion_refused (%s): %s",
-                run_id,
-                str(decision.error),
-            )
-            self._publish(EventType.TRAINING_REFUSED, run_id, detail=str(decision.error))
-            return Ok(TrainingReport(TrainingOutcome.REFUSED, refusal=decision.error))
+            return self._refused(run_id, decision.error)
 
         promoted = decision.value
 
@@ -224,6 +235,13 @@ class TrainingOrchestrator:
             improvement_pct=promoted.improvement_pct,
         )
         return Ok(TrainingReport(TrainingOutcome.PROMOTED, promoted=promoted))
+
+    def _refused(
+        self, run_id: str, refusal: PromotionRefused
+    ) -> Result[TrainingReport, TrainingError]:
+        _LOG.warning("promotion_refused (%s): %s", run_id, str(refusal))
+        self._publish(EventType.TRAINING_REFUSED, run_id, detail=str(refusal))
+        return Ok(TrainingReport(TrainingOutcome.REFUSED, refusal=refusal))
 
     def _publish(
         self,

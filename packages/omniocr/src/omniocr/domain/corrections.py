@@ -7,6 +7,7 @@ of training on raw OCR output structurally unreachable.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -23,6 +24,10 @@ class Correction:
 
     Corrections are never updated in place; a revised transcription is a new
     ``Correction`` with a later ``corrected_at`` timestamp.
+
+    ``document_id`` (``models.document_id``) says which book the line is in: page
+    numbers and line ids repeat in every book. It is empty on a correction stored
+    before it was recorded.
     """
 
     line_id: str
@@ -34,6 +39,7 @@ class Correction:
     bbox: BBox
     script: Script
     accepted: bool = True
+    document_id: str = ""
 
     def __post_init__(self) -> None:
         if not self.line_id:
@@ -45,6 +51,21 @@ class Correction:
             datetime.fromisoformat(self.corrected_at)
         except (ValueError, TypeError):
             raise ValueError(f"corrected_at must be ISO 8601: {self.corrected_at!r}")
+
+
+def latest_revisions(oldest_first: Iterable[Correction]) -> tuple[Correction, ...]:
+    """The newest correction of each line, so a later one replaces or withdraws it.
+
+    A line is a box on a page of a document; line ids change with the engine. With
+    no document id nothing says that two entries are the same line: all are kept.
+    """
+    latest: dict[object, Correction] = {}
+    for number, correction in enumerate(oldest_first):
+        place = (correction.document_id, correction.page_number, correction.bbox)
+        key = place if correction.document_id else number
+        latest.pop(key, None)  # so that the result stays oldest first
+        latest[key] = correction
+    return tuple(latest.values())
 
 
 @dataclass(frozen=True, slots=True)

@@ -65,7 +65,7 @@ class _CorpusEvaluator(IEvaluator):
 
 
 def create_training_pipeline(
-    corrections_db: str | Path = "corrections.db",
+    corrections_db: str | Path | None = None,
     corpus_root: str | Path | None = None,
     mlflow_tracking_uri: str | None = None,
     mlflow_experiment: str = "omniocr-training",
@@ -77,7 +77,8 @@ def create_training_pipeline(
     """Create a fully-wired training pipeline.
 
     Args:
-        corrections_db: Path to the SQLite corrections store.
+        corrections_db: Path to the SQLite corrections store (default: the one the review UI
+            commits to).
         corpus_root: Root path for the evaluation corpus (optional).
         mlflow_tracking_uri: MLflow tracking server URI (optional).
         mlflow_experiment: MLflow experiment name.

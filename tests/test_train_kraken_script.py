@@ -10,10 +10,12 @@ from typing import Callable
 
 import pytest
 
-from omniocr.domain.models import ModelRef, Script
+from omniocr.domain.corrections import Correction
+from omniocr.domain.models import BBox, ModelRef, Script, document_id
 from omniocr.domain.errors import PromotionRefused, RefusalReason, TrainingError
 from omniocr.domain.result import Err, Ok
 from omniocr.domain.training import TrainingOutcome, TrainingReport
+from omniocr.infrastructure.corrections_store import SqliteCorrectionStore
 
 _SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "train_kraken.py"
 
@@ -31,13 +33,41 @@ def _load_page_images(pages_dir: Path) -> dict[int, bytes]:
     return images
 
 
+def _stored(tmp_path: Path, *lines: tuple[str, int]) -> list[str]:
+    """A store with one correction for each (document id, page), as script arguments."""
+    path = tmp_path / "corrections.db"
+    store = SqliteCorrectionStore(path)
+    store.append_many(
+        [
+            Correction(
+                line_id=f"p{page}-l1",
+                page_number=page,
+                original_text="a",
+                corrected_text="b",
+                corrected_by="tester",
+                corrected_at="2026-01-01",
+                bbox=BBox(0, 0, 10, 10),
+                script=Script.MODERN,
+                document_id=book,
+            )
+            for book, page in lines
+        ]
+    )
+    store.close()
+    return ["--corrections-db", str(path)]
+
+
 class _CapturingOrchestrator:
     def __init__(self, result: object = None) -> None:
         self.parent: ModelRef | None = None
+        self.page_images: dict[tuple[str, int], bytes] = {}
         self._result = result or Ok(TrainingReport(TrainingOutcome.NO_CORRECTIONS))
 
-    def run_training(self, parent_model: ModelRef, **_: object) -> object:
+    def run_training(
+        self, parent_model: ModelRef, page_images: dict[tuple[str, int], bytes], **_: object
+    ) -> object:
         self.parent = parent_model
+        self.page_images = page_images
         return self._result
 
 
@@ -57,6 +87,7 @@ def _run_main(
     monkeypatch.setattr(module, "create_training_pipeline", lambda **_: orchestrator)
     monkeypatch.setattr(module, "resolve_kraken_model", resolve)
     argv = ["train_kraken.py", "--corpus", str(tmp_path), "--pages-dir", str(pages), *extra]
+    argv += _stored(tmp_path, ("book", 1))
     monkeypatch.setattr(sys, "argv", argv)
     exit_code = module.main()
     if code is not None:
@@ -295,6 +326,7 @@ def _crash(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *extra: str) -> int:
     module = _load_script()
     monkeypatch.setattr(module, "create_training_pipeline", lambda **_: _Crashes())
     argv = ["train_kraken.py", "--corpus", str(tmp_path), "--pages-dir", str(pages)]
+    argv += _stored(tmp_path, ("book", 1))
     monkeypatch.setattr(sys, "argv", [*argv, "--base-model", str(base), *extra])
     return int(module.main())
 
@@ -343,3 +375,148 @@ def test_a_sideways_page_image_is_cropped_upright_as_the_review_saw_it(tmp_path:
     images = _load_page_images(tmp_path)
 
     assert Image.open(io.BytesIO(images[1])).size == (20, 40)
+
+
+# --- which book the corrections are of -------------------------------------
+
+
+def _train(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *arguments: str
+) -> tuple[int, _CapturingOrchestrator]:
+    base = tmp_path / "base.mlmodel"
+    base.write_bytes(b"weights")
+    module = _load_script()
+    orchestrator = _CapturingOrchestrator()
+    monkeypatch.setattr(module, "create_training_pipeline", lambda **_: orchestrator)
+    argv = ["train_kraken.py", "--corpus", str(tmp_path), "--base-model", str(base)]
+    argv += ["--output-dir", str(tmp_path / "out"), *arguments]
+    monkeypatch.setattr(sys, "argv", argv)
+    return int(module.main()), orchestrator
+
+
+def _pages(tmp_path: Path) -> list[str]:
+    pages = tmp_path / "pages"
+    pages.mkdir()
+    (pages / "1.png").write_bytes(b"page")
+    return ["--pages-dir", str(pages)]
+
+
+def _pdf(path: Path, *widths: int) -> str:
+    """A PDF with a page of each width in points; returns its document id."""
+    fitz = pytest.importorskip("fitz")
+    with fitz.open() as pdf:
+        for width in widths:
+            pdf.new_page(width=width, height=72)
+        pdf.save(path)
+    return document_id(path.read_bytes())
+
+
+def test_only_the_corrected_pages_of_each_document_are_rendered_at_the_pipelines_scale(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import io
+
+    from PIL import Image
+
+    from omniocr.infrastructure.ingest import DocumentPageSource
+
+    first, second = tmp_path / "first.pdf", tmp_path / "second.pdf"
+    one, two = _pdf(first, 72, 144, 216), _pdf(second, 288)
+    store = _stored(tmp_path, (one, 2), (one, 2), (two, 1))
+
+    code, ran = _train(
+        monkeypatch, tmp_path, "--document", str(first), "--document", str(second), *store
+    )
+
+    assert code == 0
+    sizes = {key: Image.open(io.BytesIO(data)).size for key, data in ran.page_images.items()}
+    read = {
+        (book, page.number): (page.width, page.height)
+        for book, path in ((one, first), (two, second))
+        for page in DocumentPageSource().stream(path.read_bytes())
+    }
+    assert sizes == {(one, 2): read[one, 2], (two, 1): read[two, 1]}
+
+
+def test_a_directory_of_pages_belongs_to_the_one_document_in_the_store(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    code, ran = _train(monkeypatch, tmp_path, *_pages(tmp_path), *_stored(tmp_path, ("book", 1)))
+
+    assert code == 0
+    assert ran.page_images == {("book", 1): b"page"}
+
+
+def test_a_directory_of_pages_is_refused_when_the_store_holds_two_documents(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = _stored(tmp_path, ("book", 1), ("other", 1))
+
+    code, ran = _train(monkeypatch, tmp_path, *_pages(tmp_path), *store)
+
+    assert code == 2
+    assert ran.parent is None
+    assert "--document" in capsys.readouterr().err
+
+
+def test_corrections_that_are_left_out_are_counted(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+
+    book = tmp_path / "book.pdf"
+    store = _stored(tmp_path, (_pdf(book, 72), 1), ("", 1), ("", 2), ("other", 1))
+
+    _train(monkeypatch, tmp_path, "--document", str(book), *store)
+    text = capsys.readouterr().out
+    _train(monkeypatch, tmp_path, "--document", str(book), *store, "--json")
+    record = json.loads(capsys.readouterr().out)
+
+    assert "Left out 2 corrections stored without their document" in text
+    assert "Left out 1 corrections of documents that were not given" in text
+    assert record["corrections_without_document"] == 2
+    assert record["corrections_of_other_documents"] == 1
+
+
+def test_a_missing_store_is_an_error_and_is_not_created(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    absent = tmp_path / "absent.db"
+
+    code, _ = _train(monkeypatch, tmp_path, *_pages(tmp_path), "--corrections-db", str(absent))
+
+    assert code == 3
+    assert "Corrections store not found" in capsys.readouterr().err
+    assert not absent.exists()
+
+
+def test_a_damaged_store_is_an_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    damaged = tmp_path / "corrections.db"
+    damaged.write_bytes(b"not a database" * 100)
+
+    code, _ = _train(monkeypatch, tmp_path, *_pages(tmp_path), "--corrections-db", str(damaged))
+
+    assert code == 3
+    assert "corrections.db" in capsys.readouterr().err
+
+
+def test_a_page_that_the_document_does_not_have_is_an_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    book = tmp_path / "book.pdf"
+    store = _stored(tmp_path, (_pdf(book, 72), 9))
+
+    code, _ = _train(monkeypatch, tmp_path, "--document", str(book), *store)
+
+    assert code == 3
+    assert "Page 9 of" in capsys.readouterr().err
+
+
+def test_a_document_that_is_not_there_is_an_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    store = _stored(tmp_path, ("book", 1))
+
+    assert _train(monkeypatch, tmp_path, "--document", str(tmp_path / "no.pdf"), *store)[0] == 3

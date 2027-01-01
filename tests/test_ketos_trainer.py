@@ -29,7 +29,9 @@ def _make_parent_model(tmp_path: Path) -> Path:
 def _make_train_data(tmp_path: Path) -> Path:
     data_dir = tmp_path / "training_data"
     data_dir.mkdir()
-    (data_dir / "train.json").write_text("{}", encoding="utf-8")
+    (data_dir / "train.json").write_text(
+        '[{"image": "images/line-1.png", "text": "text"}]', encoding="utf-8"
+    )
     images = data_dir / "images"
     images.mkdir()
     (images / "line-1.png").write_bytes(b"png")
@@ -286,3 +288,39 @@ class TestDeviceSelection:
         KetosTrainer()
 
         assert probed is False
+
+
+def test_lines_left_by_an_earlier_run_are_not_trained_on(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    data_dir = _make_train_data(tmp_path)
+    (data_dir / "images" / "line-of-last-week.png").write_bytes(b"png")
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **k: subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr=""),
+    )
+
+    KetosTrainer(device="cpu").train(data_dir, _parent_ref(_make_parent_model(tmp_path)), {})
+
+    used = (data_dir / "paths.txt").read_text(encoding="utf-8").splitlines()
+    assert [Path(line).name for line in used] == ["line-1.png"]
+
+
+@pytest.mark.parametrize("manifest", ["{ not json", "[1]", '[{"text": "no image"}]'])
+def test_a_damaged_manifest_is_an_error(tmp_path: Path, manifest: str) -> None:
+    data_dir = _make_train_data(tmp_path)
+    (data_dir / "train.json").write_text(manifest, encoding="utf-8")
+
+    result = KetosTrainer().train(data_dir, _parent_ref(_make_parent_model(tmp_path)), {})
+
+    assert "cannot read" in str(result.error)
+
+
+def test_a_listed_line_without_its_image_is_an_error(tmp_path: Path) -> None:
+    data_dir = _make_train_data(tmp_path)
+    (data_dir / "images" / "line-1.png").unlink()
+
+    result = KetosTrainer().train(data_dir, _parent_ref(_make_parent_model(tmp_path)), {})
+
+    assert "1 line images are missing" in str(result.error)

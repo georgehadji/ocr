@@ -8,6 +8,24 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ## [Unreleased]
 
+### Fixed — training that mixed books, and runs that could not succeed
+
+- A correction now records which document it is from. Page numbers and line ids repeat in every book, so a line of one
+  book could be cut from a page of another. The corrections store is brought up to date when it is opened.
+- **Corrections committed before this version have no document and are left out of training.** Nothing says which book
+  they are from. They stay in the store, and `scripts/train_kraken.py` counts them.
+- Only the newest correction of a line is used. Before, a line that was corrected twice was trained on with both texts.
+- `scripts/train_kraken.py --document book.pdf`, once for each book, renders the corrected pages itself. `--pages-dir`
+  still works when the store holds corrections of one document.
+- Training uses only the lines of this run. It also used the ones that an earlier run left in the output folder.
+- The script reads `~/.omniocr/corrections.db`, where the review UI commits, and no longer `corrections.db` in the
+  current folder. A missing or damaged store ends with exit code 3. Before, it looked like a store with no corrections.
+- The base model is measured before training, so a held-out set that is too small, or that the base model reads without
+  an error, ends the run at once.
+- `omniocr eval` and the promotion check count a line break in the ground truth as a space. Before, each one was an
+  error, so their figures for texts of several lines go down. The figures in `docs/ENGINE_ACCURACY.md` and
+  `tests/corpus/engine_baselines.json` were not measured this way and do not change.
+
 ### Changed — fewer lines are taken for running heads, and each one is listed
 
 - A line that two neighbouring pages share, such as a speaker's name or a refrain, is no longer left out of the exported

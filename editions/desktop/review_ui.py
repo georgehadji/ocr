@@ -40,7 +40,7 @@ from omniocr.domain.models import (
     apply_suggestion,
     document_id,
 )
-from omniocr.domain.errors import SessionStoreError
+from omniocr.domain.errors import CorrectionStoreError, SessionStoreError, TrainingError
 from omniocr.domain.result import Err, Result
 from omniocr.infrastructure.config import Settings
 from omniocr.infrastructure.corrections_store import SqliteCorrectionStore
@@ -176,9 +176,6 @@ POLYTONIC_GROUPS: list[tuple[str, list[str]]] = [
 # ---------- Helpers ----------
 
 SESSION_DIR = Path.home() / ".omniocr" / "sessions"
-# Durable ground-truth store the training pipeline reads. Kept beside the
-# sessions dir, not in the CWD, so corrections are not scattered per-project.
-_CORRECTIONS_DB = Path.home() / ".omniocr" / "corrections.db"
 
 
 def _reviewer_id() -> str:
@@ -857,12 +854,17 @@ if st.session_state.review_document is not None:
         elif not fresh:
             st.sidebar.info("Nothing new to commit")
         else:
-            outcome = persist_reviewed_lines(
-                store=SqliteCorrectionStore(_CORRECTIONS_DB),
-                document=doc,
-                reviewed_text=fresh,
-                corrected_by=_reviewer_id(),
-            )
+            outcome: Result[int, TrainingError]
+            try:
+                outcome = persist_reviewed_lines(
+                    store=SqliteCorrectionStore(),
+                    document=doc,
+                    reviewed_text=fresh,
+                    corrected_by=_reviewer_id(),
+                    document_id=document_id(file_bytes),
+                )
+            except CorrectionStoreError as exc:  # the store could not be opened
+                outcome = Err(exc)
             if isinstance(outcome, Err):
                 st.sidebar.error(f"Could not commit corrections: {outcome.error}")
             else:

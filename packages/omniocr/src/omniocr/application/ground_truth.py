@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import Mapping, Sequence
 
 from omniocr.domain.corrections import Correction, GroundTruthLine
 from omniocr.domain.errors import TrainingError
@@ -48,11 +48,13 @@ class SampleSpecification:
 
 DEFAULT_SPEC = SampleSpecification()
 
+PageKey = tuple[str, int]  # document id, page number
+
 
 def assemble_training_samples(
     corrections: Sequence[Correction],
     cropper: ILineCropper,
-    page_images: dict[int, bytes],
+    page_images: Mapping[PageKey, bytes],
     output_dir: Path,
     spec: SampleSpecification = DEFAULT_SPEC,
 ) -> Result[Sequence[TrainingSample], TrainingError]:
@@ -64,7 +66,7 @@ def assemble_training_samples(
     Args:
         corrections: Human-verified transcriptions.
         cropper: Adapter that crops a page image to a line ``BBox``.
-        page_images: Map of page number → raw image bytes.
+        page_images: The image of each page, by document and page number.
         output_dir: Where cropped line images will be written.
         spec: Filter specification for sample eligibility.
 
@@ -83,12 +85,12 @@ def assemble_training_samples(
         if not spec.is_satisfied_by(correction):
             continue
 
-        page_bytes = page_images.get(correction.page_number)
+        page_bytes = page_images.get((correction.document_id, correction.page_number))
         if page_bytes is None:
             return Err(
                 TrainingError(
                     f"no page image available for page {correction.page_number} "
-                    f"(line {correction.line_id})"
+                    f"of document {correction.document_id!r} (line {correction.line_id})"
                 )
             )
 
@@ -97,7 +99,12 @@ def assemble_training_samples(
             return Err(crop_result.error)
 
         crop_bytes = crop_result.value
-        image_name = f"line-{correction.line_id}.png"
+        box = correction.bbox
+        # Line ids repeat in every book, and one line can have boxes from two runs.
+        image_name = (
+            f"line-{correction.document_id}-{correction.line_id}"
+            f"-{box.x}-{box.y}-{box.w}-{box.h}.png"
+        )
         image_path = output / image_name
         image_path.write_bytes(crop_bytes)
 
@@ -114,6 +121,7 @@ def assemble_training_samples(
 
 __all__ = [
     "DEFAULT_SPEC",
+    "PageKey",
     "SampleSpecification",
     "assemble_training_samples",
 ]

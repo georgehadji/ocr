@@ -199,7 +199,7 @@ def _run(tmp_path: Path, *, corrections=None, cers=(0.01, 0.05), bus=None):
         event_bus=bus,
     )
     parent = ModelRef("kraken", str(tmp_path / "parent.mlmodel"), "p" * 64)
-    return orchestrator.run_training(parent, {1: b"page"}, tmp_path / "out")
+    return orchestrator.run_training(parent, {("book", 1): b"page"}, tmp_path / "out")
 
 
 def test_no_corrections_is_an_outcome_not_a_silent_none(tmp_path: Path) -> None:
@@ -294,7 +294,7 @@ def test_reading_a_damaged_index_finds_no_model_instead_of_raising(tmp_path: Pat
 def _data(tmp_path: Path) -> Path:
     data = tmp_path / "training_data"
     (data / "images").mkdir(parents=True)
-    (data / "train.json").write_text("{}", encoding="utf-8")
+    (data / "train.json").write_text('[{"image": "images/line-1.png"}]', encoding="utf-8")
     (data / "images" / "line-1.png").write_bytes(b"png")
     return data
 
