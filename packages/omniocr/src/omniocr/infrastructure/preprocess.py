@@ -251,7 +251,14 @@ class DespeckleProcessor:
     much smaller, so anything near those sizes must survive. The default of 6
     removes only isolated specks of a few pixels. Raising it past ~20 starts
     eating real diacritics — the exact damage this step exists to prevent.
+
+    At a lower resolution the same marks have fewer pixels, so ``min_area`` is
+    lowered with the height of the page's letters. It is never raised.
     """
+
+    # The smallest median height, in pixels, of the components on the fixture pages
+    # at 300 DPI (15 to 19). At 150 DPI they measure 8 to 10, at 100 DPI 6 to 7.
+    _LETTER_HEIGHT = 15
 
     def __init__(self, min_area: int = 6) -> None:
         if min_area < 1:
@@ -270,7 +277,11 @@ class DespeckleProcessor:
             binary = cv2.threshold(image, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)[1]
             count, labels, stats, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
 
-            small = stats[:, cv2.CC_STAT_AREA] < self._min_area
+            areas = stats[:, cv2.CC_STAT_AREA]
+            # Specks are left out, or a dirty page would measure as a small one.
+            heights = stats[1:, cv2.CC_STAT_HEIGHT][areas[1:] >= self._min_area]
+            scale = min(1.0, np.median(heights) / self._LETTER_HEIGHT) if heights.size else 1.0
+            small = areas < self._min_area * scale**2
             small[0] = False  # label 0 is the background
             cleaned = image.copy()
             cleaned[small[labels]] = 255

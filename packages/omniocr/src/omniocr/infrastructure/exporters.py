@@ -7,6 +7,7 @@ from xml.etree import ElementTree as ET  # nosec B405 - builds/writes XML here, 
 from omniocr.domain.errors import ExportError
 from omniocr.domain.models import DocumentPage, DocumentStructure, ParagraphRole, TenantContext
 from omniocr.domain.result import Err, Ok, Result
+from omniocr.infrastructure.ingest import is_pdf
 from omniocr.ports.interfaces import IExporter
 
 if TYPE_CHECKING:
@@ -264,7 +265,7 @@ class SearchablePdfExporter(IExporter):
         shortcut: checks basic Greek (α) only, so a font lacking polytonic
         glyphs still passes; check a precomposed polytonic letter if that bites.
         """
-        if b"%PDF-" not in source_pdf[:1024]:
+        if not is_pdf(source_pdf):
             return Err(
                 ExportError("searchable PDF output needs a PDF input; the source is not a PDF")
             )

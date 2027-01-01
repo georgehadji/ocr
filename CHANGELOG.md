@@ -8,6 +8,16 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ## [Unreleased]
 
+### Fixed — images and PDF pages that were read badly or not at all
+
+- 16-bit, 12-bit and floating-point images, and images with a transparent background, are no longer read as blank pages.
+- A photo that is stored sideways is turned upright. The second image of an MPO file, which some phones write, is no
+  longer read as a page.
+- Despeckle keeps more accents, breathings and dots on images below 300 DPI. It assumed 300 DPI before.
+- A PDF page larger than A0 is read at a lower resolution, with a warning in the log, so that it cannot use up the
+  memory. An image over 150 million pixels is a failed page.
+- A PDF with a few other bytes before its header is read as a PDF. The API still refuses such a file with a 400.
+
 ### Fixed — suggestions on the wrong word, and notes missing from reviewed files
 
 - A suggestion no longer moves to another copy of its word. With two proposals for a word that stands in a line twice,

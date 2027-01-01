@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import io
+import logging
+import math
 from dataclasses import dataclass
 from typing import Any, Iterator
 
@@ -15,6 +17,28 @@ from omniocr.infrastructure.text_layer import extract_text_layer
 RENDER_DPI = 300
 # PDF user-space unit: 1/72 inch. Fixed by the PDF spec, not a tuning knob.
 _PDF_POINTS_PER_INCH = 72
+# The most pixels one page may have. An A0 sheet at ``RENDER_DPI`` has about 140
+# million, so real pages keep their resolution. Kept below the 179 million at which
+# Pillow, with which the engines open a page, refuses an image.
+MAX_PAGE_PIXELS = 150_000_000
+# A PDF reader accepts other bytes before the header, within this many.
+_PDF_HEADER_WITHIN = 1024
+_EXIF_ORIENTATION = 0x0112
+
+_LOG = logging.getLogger("omniocr.ingest")
+
+
+def is_pdf(data: bytes) -> bool:
+    """Whether ``data`` is a PDF, also when a few other bytes stand before its header."""
+    return b"%PDF-" in data[:_PDF_HEADER_WITHIN]
+
+
+def page_dpi(page: Any, dpi: int = RENDER_DPI) -> int:
+    """``dpi``, or the lower one at which this PDF page has ``MAX_PAGE_PIXELS``."""
+    square_inches = page.rect.width * page.rect.height / _PDF_POINTS_PER_INCH**2
+    if square_inches * dpi**2 <= MAX_PAGE_PIXELS:
+        return dpi
+    return max(1, int(math.sqrt(MAX_PAGE_PIXELS / square_inches)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,7 +82,7 @@ class DocumentPageSource:
         self._script = script
 
     def stream(self, document: bytes) -> Iterator[ImagePage | UnreadablePage]:
-        if document[:4] == b"%PDF":
+        if is_pdf(document):
             yield from self._stream_pdf(document)
             return
         yield from self._stream_image(document)
@@ -71,27 +95,32 @@ class DocumentPageSource:
             import fitz
 
             pdf = fitz.open(stream=document, filetype="pdf")
-            matrix = fitz.Matrix(
-                RENDER_DPI / _PDF_POINTS_PER_INCH, RENDER_DPI / _PDF_POINTS_PER_INCH
-            )
             count = len(pdf)
         except Exception as exc:
             raise IngestError(f"PDF ingestion failed: {exc}") from exc
         try:
             for number in range(1, count + 1):
                 try:
-                    yield self._pdf_page(pdf, number, matrix)
+                    yield self._pdf_page(pdf, number)
                 except Exception as exc:
                     yield UnreadablePage(number, f"PDF page {number} could not be read: {exc}")
         finally:
             pdf.close()
 
-    def _pdf_page(self, pdf: Any, number: int, matrix: Any) -> ImagePage:
+    def _pdf_page(self, pdf: Any, number: int) -> ImagePage:
+        import fitz
+
         page = pdf[number - 1]
+        dpi = page_dpi(page)
+        if dpi < RENDER_DPI:
+            _LOG.warning(
+                "PDF page %d is very large: read at %d DPI, not %d", number, dpi, RENDER_DPI
+            )
         # Gated while the page is already open, so this costs no extra I/O and
         # 9.9 ms on a page that rejects.
-        text_lines = extract_text_layer(page, RENDER_DPI, self._script) if self._text_layer else ()
-        pixmap = page.get_pixmap(matrix=matrix, alpha=False)
+        text_lines = extract_text_layer(page, dpi, self._script) if self._text_layer else ()
+        zoom = dpi / _PDF_POINTS_PER_INCH
+        pixmap = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
         return ImagePage(number, pixmap.tobytes("png"), pixmap.width, pixmap.height, text_lines)
 
     @staticmethod
@@ -107,7 +136,9 @@ def _open_image(document: bytes) -> tuple[Any, int]:
         from PIL import Image
 
         image = Image.open(io.BytesIO(document))
-        return image, getattr(image, "n_frames", 1)
+        # The second image of an MPO file, which some phones write, is a preview or the
+        # other eye of a 3D photo, not a page.
+        return image, 1 if image.format == "MPO" else getattr(image, "n_frames", 1)
     except Exception as exc:
         raise IngestError(f"image ingestion failed: {exc}") from exc
 
@@ -115,13 +146,14 @@ def _open_image(document: bytes) -> tuple[Any, int]:
 def _image_frame(
     document: bytes, image: Any, frames: int, number: int
 ) -> ImagePage | UnreadablePage:
-    if frames <= 1:
-        return ImagePage(1, document, image.width, image.height)
     try:
         image.seek(number - 1)
-        frame = image
-        # shortcut: modes PNG cannot hold (CMYK, 16-bit) are read as
-        # RGB; use a wider encoder if 16-bit scans turn up.
+        if image.width * image.height > MAX_PAGE_PIXELS:
+            raise ValueError(f"{image.width} x {image.height} pixels is too large")
+        frame = _normalized(image)
+        if frame is image and frames <= 1:
+            return ImagePage(1, document, image.width, image.height)
+        # shortcut: modes PNG cannot hold (CMYK) are read as RGB.
         if frame.mode not in ("1", "L", "P", "RGB", "RGBA"):
             frame = frame.convert("RGB")
         buffer = io.BytesIO()
@@ -129,6 +161,32 @@ def _image_frame(
         return ImagePage(number, buffer.getvalue(), frame.width, frame.height)
     except Exception as exc:
         return UnreadablePage(number, f"image frame {number} could not be read: {exc}")
+
+
+def _normalized(image: Any) -> Any:
+    """``image`` as a reader sees it: upright, 8 bits deep, on white paper.
+
+    The same object when it is all that already. The engines and OpenCV open a page
+    each in their own way, and none of them does these three steps.
+    """
+    from PIL import Image, ImageOps
+
+    if image.getexif().get(_EXIF_ORIENTATION, 1) != 1:
+        image.load()  # Pillow turns a TIFF itself here, and then drops the tag
+        image = ImageOps.exif_transpose(image)
+    if image.mode.startswith(("I", "F")):
+        # Scaled by the image's own maximum: a 12-bit scan is stored in 16 bits, and
+        # dividing by 256 would leave it almost black.
+        deep = image.convert("I").convert("F") if image.mode.startswith("I") else image
+        scale = 255 / (deep.getextrema()[1] or 1)
+        image = deep.point(lambda value: value * scale + 0.5).convert("L")
+        image.info.pop("transparency", None)  # it names a value of the old scale
+    if "transparency" in image.info or image.getbands()[-1] in ("A", "a"):
+        rgba = image.convert("RGBA")
+        if rgba.getchannel("A").getextrema()[0] < 255:
+            paper = Image.new("RGBA", rgba.size, "white")
+            image = Image.alpha_composite(paper, rgba).convert("RGB")
+    return image
 
 
 def image_page(document: bytes, number: int) -> ImagePage | UnreadablePage:
@@ -139,4 +197,12 @@ def image_page(document: bytes, number: int) -> ImagePage | UnreadablePage:
     return _image_frame(document, image, frames, number)
 
 
-__all__ = ["DocumentPageSource", "ImagePage", "image_page"]
+__all__ = [
+    "MAX_PAGE_PIXELS",
+    "RENDER_DPI",
+    "DocumentPageSource",
+    "ImagePage",
+    "image_page",
+    "is_pdf",
+    "page_dpi",
+]

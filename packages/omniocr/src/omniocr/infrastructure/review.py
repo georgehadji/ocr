@@ -41,7 +41,7 @@ from omniocr.domain.models import (
 )
 from omniocr.domain.proofreading import ProofreadReport
 from omniocr.domain.result import Result
-from omniocr.infrastructure.ingest import ImagePage, image_page
+from omniocr.infrastructure.ingest import ImagePage, image_page, is_pdf, page_dpi
 from omniocr.ports.interfaces import ICorrectionStore
 
 # Suggestions from a vision model. Each is accepted by a person who looks at the
@@ -724,20 +724,21 @@ def page_image(document: bytes, number: int, dpi: int = 150) -> bytes:
     pages here. There is none when the document or the page cannot be read, or
     PyMuPDF is missing for a PDF; the pane then shows its "no page image" notice.
     """
-    if document[:4] == b"%PDF":
+    if is_pdf(document):
         try:
             import fitz
 
             with fitz.open(stream=document, filetype="pdf") as pdf:
-                image: bytes = pdf[number - 1].get_pixmap(dpi=dpi).tobytes("png")
+                page = pdf[number - 1]
+                image: bytes = page.get_pixmap(dpi=page_dpi(page, dpi)).tobytes("png")
                 return image
         except Exception:
             return b""
     try:
-        page = image_page(document, number)
+        frame = image_page(document, number)
     except IngestError:
         return b""
-    return page.content if isinstance(page, ImagePage) else b""
+    return frame.content if isinstance(frame, ImagePage) else b""
 
 
 __all__ = [
