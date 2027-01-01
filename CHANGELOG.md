@@ -10,10 +10,11 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ### Fixed — unusable PDF text layers, and hyphens that do not break a word
 
-- For a Greek `--script`, a PDF page's own text is used only when its characters are usable: no replacement characters,
-  no private-use characters inside a word, and at least half of the letters Greek. Otherwise the page is recognized from
-  its image, and the log names the page and the reason. A page that is truly in Latin letters, such as a bibliography, is
-  recognized too. See `docs/TEXT_LAYER_PLAN.md` for how many pages that is.
+- For a Greek `--script`, a PDF page's own text is no longer used when its characters are unusable: at least 2% have no
+  meaning (replacement characters, or private-use characters inside a word), or most letters are accented Latin, the sign
+  of an old Greek encoding. The page is then recognized from its image, and the log names the page and the reason. A page
+  below 2% is used, with a warning that gives the number of such characters. Pages in plain Latin letters, such as a
+  bibliography, keep their exact text.
 - With `--structure`, a hyphen next to a digit (`1821-` / `1825`) and two dashes at the end of a line no longer join the
   two lines into one word.
 - `--structure` now looks joined words up in the word lists, without the punctuation around them. Before, no list reached

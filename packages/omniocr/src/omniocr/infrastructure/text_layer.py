@@ -34,12 +34,13 @@ not overlap and are not close: its 62 scanned pages top out at ``txt_cov``
 the gate is per page rather than per document.
 
 ``G3`` the characters are the ones printed. A font without a usable character map
-gives replacement or private-use characters, and an old Greek font gives Latin
-letters. The page looks right and the boxes are right, so only the characters show
-it. For a Greek ``script`` the layer is used only when it holds no such character
-and at least ``GREEK_SHARE_MIN`` of its letters are Greek. A private-use character
-that stands alone is a list bullet from a symbol font, and is no reason to refuse
-the exact text around it.
+gives replacement or private-use characters, and an old Greek font gives accented
+Latin letters. The page looks right and the boxes are right, so only the characters
+show it. For a Greek ``script`` the layer is refused when ``UNUSABLE_SHARE_MAX`` of
+it has no meaning, or when most letters are accented Latin. Below that, recognizing
+the page would cost more characters than it saves, so the page is used and its
+unusable characters are logged. Plain Latin letters are no reason to refuse: nearly
+all such pages are bibliographies or foreign-language text, and their text is exact.
 """
 
 from __future__ import annotations
@@ -74,9 +75,12 @@ ENGINE_NAME = "pdf_text_layer"
 # title page at 0.063 — which is then recognised, the safe direction.
 TEXT_COVERAGE_MIN = 0.10
 
-# G3. A page that is truly in Latin letters, such as a bibliography, falls below it too
-# and is recognized.
-GREEK_SHARE_MIN = 0.50
+# G3. Just below the error rate of recognition, 0.028 CER (docs/ENGINE_ACCURACY.md).
+UNUSABLE_SHARE_MAX = 0.02
+
+# G3. Greek in an old encoding is nearly all accented Latin letters; real languages
+# stay far below half.
+ACCENTED_LATIN_MAX = 0.50
 
 _NOT_GREEK = frozenset({Script.MIXED, Script.UNKNOWN})
 
@@ -210,25 +214,39 @@ def _coverage(words: Sequence[Word], page_area: float) -> float:
     return covered / page_area
 
 
-def _is_greek(letter: str) -> bool:
-    return "\u0370" <= letter <= "\u03ff" or "\u1f00" <= letter <= "\u1fff"
+def _unusable_characters(words: Sequence[Word]) -> tuple[int, int, int]:
+    """Counts for G3: characters without a meaning, letters, and accented Latin letters.
 
-
-def _unusable_characters(words: Sequence[Word]) -> str | None:
-    """G3: why these cannot be the characters of a Greek page, or None."""
+    A private-use character that stands alone is a list bullet from a symbol font.
+    """
     texts = [unicodedata.normalize("NFC", word[4]) for word in words]
     broken = sum(
         char == "\ufffd" or (len(text) > 1 and unicodedata.category(char) == "Co")
         for text in texts
         for char in text
     )
-    if broken:
-        return f"{broken} characters have no Unicode meaning"
     letters = [char for text in texts for char in text if char.isalpha()]
-    greek = sum(map(_is_greek, letters))
-    if greek < GREEK_SHARE_MIN * len(letters):
-        return f"{greek} of {len(letters)} letters are Greek"
-    return None
+    accented = sum("\u0080" <= char <= "\u024f" for char in letters)
+    return broken, len(letters), accented
+
+
+def _has_usable_characters(words: Sequence[Word], page_number: int) -> bool:
+    """G3, with the reason in the log."""
+    broken, letters, accented = _unusable_characters(words)
+    if broken and broken >= UNUSABLE_SHARE_MAX * (broken + letters):
+        problem = f"{broken} characters have no Unicode meaning, next to {letters} letters"
+    elif accented > ACCENTED_LATIN_MAX * letters:
+        problem = f"{accented} of {letters} letters are accented Latin, not Greek"
+    else:
+        if broken:
+            _LOG.warning(
+                "page %d: text layer used, but %d characters have no Unicode meaning",
+                page_number,
+                broken,
+            )
+        return True
+    _LOG.info("page %d: text layer not used, page recognized: %s", page_number, problem)
+    return False
 
 
 def extract_text_layer(
@@ -269,11 +287,8 @@ def extract_text_layer(
     rect = page.rect
     if _coverage(words, abs(rect.width * rect.height)) < TEXT_COVERAGE_MIN:
         return ()
-    if script not in _NOT_GREEK:
-        problem = _unusable_characters(words)
-        if problem is not None:
-            _LOG.info("page %d: text layer not used, page recognized: %s", page.number + 1, problem)
-            return ()
+    if script not in _NOT_GREEK and not _has_usable_characters(words, page.number + 1):
+        return ()
 
     scale = dpi / _PDF_POINTS_PER_INCH
     page_number = page.number + 1
@@ -325,4 +340,10 @@ def _union(blocks: Sequence[OCRBlock]) -> BBox:
     return BBox(x=left, y=top, w=max(1, right - left), h=max(1, bottom - top))
 
 
-__all__ = ["ENGINE_NAME", "GREEK_SHARE_MIN", "TEXT_COVERAGE_MIN", "extract_text_layer"]
+__all__ = [
+    "ACCENTED_LATIN_MAX",
+    "ENGINE_NAME",
+    "TEXT_COVERAGE_MIN",
+    "UNUSABLE_SHARE_MAX",
+    "extract_text_layer",
+]

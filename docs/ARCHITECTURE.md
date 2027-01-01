@@ -112,7 +112,7 @@ the accuracy driver; Tesseract is the fast baseline and searchable-PDF box sourc
    are mixed: the target scan has born-digital front matter and a photographed body. A mere
    presence test would be catastrophic here, so a page is only trusted when it embeds no
    raster image, its text covers ≥10% of the page area *and*, for a Greek script, its characters
-   are usable and at least half of its letters are Greek — see
+   are usable — see
    [TEXT_LAYER_PLAN.md](TEXT_LAYER_PLAN.md) for the measurements. The page is
    still rasterised either way: the human reviews text against the image.
 2. **Preprocess** (`IImageProcessor`) — per-engine: Sauvola/adaptive binarization for

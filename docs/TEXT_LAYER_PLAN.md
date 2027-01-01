@@ -69,28 +69,21 @@ A page's embedded text is used **only** when all three hold:
 |---|---|---|
 | G1 | The page embeds **no raster image at all** | A page that carries an image is either a scan or a figure. Both are cases where the text layer is, at best, partial. This is also the only defence against the **scanner-OCR** class — PDFs where some other tool has already stamped invisible OCR text over a full-page scan. Those pass any coverage test with flying colours while carrying exactly the low-quality recognition OmniOCR exists to beat. |
 | G2 | `txt_cov ≥ TEXT_COVERAGE_MIN` (**0.10**) | Rejects the running-head trap. Ten times the worst observed scan page, four times below the worst real body page. |
-| G3 | For a Greek `--script`: no U+FFFD, no private-use character inside a word, and at least `GREEK_SHARE_MIN` (**0.50**) of the letters are Greek | The boxes of a page with a broken font are right, its characters are not. An old Greek font reads as Latin letters, and a font without a character map gives private-use characters. A private-use character that stands alone is a list bullet and does not count. |
+| G3 | For a Greek `--script`: fewer than `UNUSABLE_SHARE_MAX` (**2%**) of the characters have no meaning (U+FFFD, or a private-use character inside a word), and at most `ACCENTED_LATIN_MAX` (**50%**) of the letters are accented Latin | The boxes of a page with a broken font are right, its characters are not. A font without a character map gives characters without a meaning, and an old Greek encoding reads as accented Latin letters. A private-use character that stands alone is a list bullet and does not count. |
 
 All checks fail **safe**: a rejected page is rasterised and recognized exactly as today.
-A page that G3 rejects is named in the log at INFO level, with the reason.
+A page that G3 rejects is named in the log at INFO level, with the reason. A page that is used
+although some characters have no meaning is logged as a warning, with their number.
 
-G3 has a cost the other two do not have: a page that is truly in Latin letters, such as a
-bibliography, is rejected although its text is exact. Counted on 2027-01-01 over 30,162 pages
-of Greek PDFs that pass G1 and G2:
+Both limits come from 30,162 pages of Greek PDFs that pass G1 and G2, counted on 2027-01-01:
 
-| Limit | Pages rejected for their share of Greek letters |
-|---|---|
-| 30% | 1,336 (4.4%) |
-| **50%** | **1,609 (5.3%)** |
-| 70% | 1,995 (6.6%) |
-
-Almost all of these are foreign-language text, bibliographies and lists of Latin names. Few
-show signs of a broken encoding. Another 1,733 pages (5.7%) are rejected for characters without
-a meaning, whatever the limit is.
-
-`TEXT_COVERAGE_MIN = 0.10` costs one real page in this book — index 2, a sparse title page
-at `txt_cov` 0.063 with 106 characters. It gets OCR'd. That is the correct trade: 106
-characters of possible gain against the risk of admitting a page whose layer is a caption.
+* **Characters without a meaning.** 1,733 pages have at least one, and 608 of them have at
+  most ten. At 2%, just below the error rate of recognition (0.028 CER, measured on scanned
+  books), 204 pages are rejected and 1,529 are used. At 1% it would be 891.
+* **Latin letters.** 1,609 pages have fewer than half Greek letters. Nearly all are
+  foreign-language text, bibliographies and lists of names, and their text is exact, so plain
+  Latin letters do not reject a page. An old font that puts Greek on plain Latin letters is not
+  detected. The accented Latin check rejects 1 of the 30,162 pages.
 
 ### Order matters, for cost
 

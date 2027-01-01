@@ -27,9 +27,10 @@ from omniocr.domain.models import AgreementTier, OCRBlock, OCRLine, Script, Tena
 from omniocr.domain.result import Ok, Result
 from omniocr.infrastructure.ingest import RENDER_DPI, DocumentPageSource
 from omniocr.infrastructure.text_layer import (
+    ACCENTED_LATIN_MAX,
     ENGINE_NAME,
-    GREEK_SHARE_MIN,
     TEXT_COVERAGE_MIN,
+    UNUSABLE_SHARE_MAX,
     extract_text_layer,
 )
 from omniocr.ports.interfaces import RawPage
@@ -193,7 +194,7 @@ class TestCharacterGate:
             assert extract_text_layer(page, RENDER_DPI, Script.POLYTONIC) == ()
 
         assert "page 1: text layer not used" in caplog.text
-        assert "letters are Greek" in caplog.text
+        assert "accented Latin" in caplog.text
 
     @pytest.mark.parametrize("word", ["\ue042\ue037", "λό\ue037ος", "λό\ufffdος", "\ufffd"])
     def test_characters_without_a_meaning_are_recognized(
@@ -209,29 +210,48 @@ class TestCharacterGate:
 
         assert [line.text for line in lines] == ["\uf0b7 λόγος"]
 
-    def test_a_page_of_english_is_recognized(self) -> None:
-        page = _page_of("a", "page", "of", "English")
+    def test_the_share_of_unusable_characters_decides(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        broken = round(UNUSABLE_SHARE_MAX * 100)
 
-        assert extract_text_layer(page, 72, Script.ANCIENT) == ()
+        too_many = _page_of("α" * (100 - broken) + "\ue037" * broken)
+        few = _page_of("α" * (101 - broken) + "\ue037" * (broken - 1))
+
+        assert extract_text_layer(too_many, 72, Script.MODERN) == ()
+        assert extract_text_layer(few, 72, Script.MODERN)
+        assert "page 7: text layer used, but 1 characters" in caplog.text
+
+    def test_the_share_of_accented_latin_letters_decides(self) -> None:
+        most = round(ACCENTED_LATIN_MAX * 100)
+
+        assert extract_text_layer(_page_of("ô" * most, "a" * (100 - most)), 72, Script.MODERN)
+        garbled = _page_of("ô" * (most + 1), "a" * (99 - most))
+        assert extract_text_layer(garbled, 72, Script.MODERN) == ()
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "The printed books of Venice, 1821, pp. 12-18",
+            "Les éditions grecques imprimées à Venise, réédité en été",
+            "Příliš žluťoučký kůň úpěl ďábelské ódy",
+        ],
+    )
+    def test_a_page_in_latin_letters_keeps_its_exact_text(self, text: str) -> None:
+        lines = extract_text_layer(_page_of(*text.split()), 72, Script.ANCIENT)
+
+        assert [line.text for line in lines] == [text]
 
     @pytest.mark.parametrize("script", [Script.MIXED, Script.UNKNOWN])
-    def test_english_is_read_when_the_script_is_not_greek(self, script: Script) -> None:
-        assert extract_text_layer(_page_of("English"), 72, script)
-
-    def test_the_share_of_greek_letters_decides(self) -> None:
-        greek = round(GREEK_SHARE_MIN * 100)
-
-        enough = _page_of("α" * greek, "a" * (100 - greek))
-        too_few = _page_of("α" * (greek - 1), "a" * (101 - greek))
-
-        assert extract_text_layer(enough, 72, Script.MODERN)
-        assert extract_text_layer(too_few, 72, Script.MODERN) == ()
+    def test_a_script_that_is_not_greek_is_not_judged(self, script: Script) -> None:
+        assert extract_text_layer(_page_of("ôïõ"), 72, script)
+        assert extract_text_layer(_page_of("ôïõ"), 72, Script.MODERN) == ()
 
     def test_a_page_of_numbers_has_no_letters_to_judge(self) -> None:
         assert extract_text_layer(_page_of("1821", "1825"), 72, Script.MODERN)
 
     def test_a_refused_page_still_reaches_recognition(self) -> None:
-        line = "An English page in a Greek book, long enough."
+        line = "Το βυζαντινόν μνημείον".encode("iso8859-7").decode("latin-1")
         doc = fitz.open()
         page = doc.new_page(width=PAGE_WIDTH, height=PAGE_HEIGHT)
         _write(page, [(40.0, 60.0 + 18.0 * i, line, 11.0) for i in range(32)])
