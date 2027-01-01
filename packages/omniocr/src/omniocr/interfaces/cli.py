@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import shutil
 import subprocess  # nosec B404 - fixed argv, no shell, used only to query tesseract
@@ -415,6 +416,17 @@ def _model_pair(value: str) -> str:
     return ",".join(names)
 
 
+def _positive_int(value: str) -> int:
+    """Check a count while parsing, before any work starts."""
+    try:
+        number = int(value)
+    except ValueError:
+        number = 0
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"{value!r} is not a whole number of 1 or more")
+    return number
+
+
 def _proofread_settings(args: argparse.Namespace) -> Settings | None:
     """The settings to proofread with, or None when neither flag was given."""
     from omniocr.infrastructure.config import Settings
@@ -598,10 +610,20 @@ def _load_baseline(path: Path) -> dict[str, RegressionBaseline]:
     from omniocr.application.metrics import RegressionBaseline
 
     data = json.loads(path.read_text(encoding="utf-8"))
-    return {
-        script: RegressionBaseline(cer=values["cer"], wer=values["wer"])
-        for script, values in data.items()
-    }
+    if not isinstance(data, dict):
+        raise ValueError("it is not a JSON object")
+    baselines: dict[str, RegressionBaseline] = {}
+    for script in Script:
+        if script.value not in data:
+            continue
+        try:
+            rates = [float(data[script.value][rate]) for rate in ("cer", "wer")]
+        except (KeyError, TypeError, ValueError):
+            rates = [math.nan]
+        if not all(map(math.isfinite, rates)):  # nothing is ever above NaN
+            raise ValueError(f'the entry "{script.value}" needs a number for "cer" and for "wer"')
+        baselines[script.value] = RegressionBaseline(cer=rates[0], wer=rates[1])
+    return baselines
 
 
 def _cmd_eval(args: argparse.Namespace) -> int:
@@ -622,6 +644,19 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         print(f"no pages found for split={args.split} under {corpus_root}", file=sys.stderr)
         return EXIT_USAGE
 
+    # Before the evaluation: a file that cannot be used must not cost one.
+    baseline_by_script: dict[str, RegressionBaseline] | None = None
+    if args.baseline is not None:
+        baseline_path = Path(args.baseline)
+        if not baseline_path.is_file():
+            print(f"baseline not found: {baseline_path}", file=sys.stderr)
+            return EXIT_USAGE
+        try:
+            baseline_by_script = _load_baseline(baseline_path)
+        except ValueError as exc:
+            print(f"cannot use the baseline {baseline_path}: {exc}", file=sys.stderr)
+            return EXIT_USAGE
+
     try:
         engine = _build_eval_engine(args)
     except (FileNotFoundError, ValueError) as exc:
@@ -634,17 +669,13 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         return EXIT_FAILURE
     report = result.value
 
-    baseline_by_script: dict[str, Any] | None = None
     regressed: list[str] = []
-    if args.baseline is not None:
-        baseline_path = Path(args.baseline)
-        if not baseline_path.is_file():
-            print(f"baseline not found: {baseline_path}", file=sys.stderr)
-            return EXIT_USAGE
-        baseline_by_script = _load_baseline(baseline_path)
+    not_in_baseline: list[str] = []
+    if baseline_by_script is not None:
         for script, cer in report.per_script_cer.items():
             baseline = baseline_by_script.get(script.value)
             if baseline is None:
+                not_in_baseline.append(script.value)
                 continue
             wer = report.per_script_wer.get(script, 0.0)
             if cer > baseline.cer + args.tolerance or wer > baseline.wer + args.tolerance:
@@ -653,13 +684,14 @@ def _cmd_eval(args: argparse.Namespace) -> int:
     if args.json:
         _emit_json(
             {
-                "ok": not regressed,
+                "ok": not regressed and not not_in_baseline,
                 "engine": engine.name,
                 "split": args.split,
                 "sample_count": report.sample_count,
                 "per_script_cer": {s.value: v for s, v in report.per_script_cer.items()},
                 "per_script_wer": {s.value: v for s, v in report.per_script_wer.items()},
                 "regressed": regressed,
+                "not_in_baseline": not_in_baseline,
             }
         )
     else:
@@ -671,7 +703,17 @@ def _cmd_eval(args: argparse.Namespace) -> int:
         if regressed:
             print(f"\nregression exceeded baseline for: {', '.join(regressed)}")
 
-    return EXIT_OK if not regressed else EXIT_FAILURE
+    if not_in_baseline:
+        print(
+            f"not checked, no entry in {args.baseline}: {', '.join(sorted(not_in_baseline))}. "
+            'The file needs one entry for each script, like {"modern": {"cer": 0.05, "wer": 0.2}}, '
+            'not for each page, like "modern-1".',
+            file=sys.stderr,
+        )
+    # A measured regression wins over an incomplete baseline; both are reported.
+    if regressed:
+        return EXIT_FAILURE
+    return EXIT_USAGE if not_in_baseline else EXIT_OK
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
@@ -975,11 +1017,13 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--variants",
         type=int,
+        choices=(1, 3, 4),
         default=1,
         metavar="N",
         help=(
             "recognize each page from N differently binarized images and offer the "
-            "word-level merge for review (default: 1, no extra cost). Each variant "
+            "word-level merge for review: 1, 3 or 4 (default: 1, no extra cost; with 2 "
+            "every difference is a tie, so nothing is merged). Each variant "
             "multiplies recognition time; the merge is a suggestion, never the text."
         ),
     )
@@ -996,7 +1040,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run.add_argument(
         "--max-pages",
-        type=int,
+        type=_positive_int,
         default=None,
         metavar="N",
         help="stop after N pages — use this before running a full book",
@@ -1114,7 +1158,10 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument(
         "--baseline",
         default=None,
-        help="JSON file of {script: {cer, wer}} reviewed baselines; exit 1 if exceeded",
+        help=(
+            "JSON file of {script: {cer, wer}} reviewed baselines. Exit 1 if one is exceeded; "
+            "exit 2 if none is, but a script that was evaluated has no entry"
+        ),
     )
     ev.add_argument(
         "--tolerance",

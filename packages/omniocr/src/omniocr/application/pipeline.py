@@ -670,6 +670,7 @@ class PipelineOrchestrator:
                 contested.append((segment_index, selectable))
 
         unverified_text = ""
+        reader_error = ""
         nothing_read = not any(line.text.strip() for line in page_lines)
         if self._page_readers and (contested or nothing_read):
             cursor.current = PipelineStage.RECONCILE
@@ -678,8 +679,10 @@ class PipelineOrchestrator:
             reading = self._read_page(raw_page, context)
             if contested:
                 suggestions.extend(self._second_opinions(reading, page_lines, contested))
+            elif isinstance(reading, EngineError):
+                reader_error = str(reading)  # no line to flag, so the page says it
             else:
-                unverified_text = reading or ""
+                unverified_text = reading
 
         # A page that produced no lines is reported as a failure, not as a
         # successful empty page. Segmenters can return zero lines without
@@ -716,6 +719,8 @@ class PipelineOrchestrator:
             warnings.extend(
                 PageWarning(WarningKind.ENGINE_FAILED, error) for error in engine_errors.values()
             )
+        if reader_error:
+            warnings.append(PageWarning(WarningKind.ENGINE_FAILED, reader_error))
 
         page = DocumentPage(
             number=raw_page.number,
@@ -746,29 +751,31 @@ class PipelineOrchestrator:
             report = ProofreadReport(errors=(f"proofreading failed: {type(exc).__name__}",))
             return replace(page, proofread=report)
 
-    def _read_page(self, page: RawPage, context: TenantContext) -> str | None:
-        """The first page reader's text that arrives, or None when every reader failed."""
+    def _read_page(self, page: RawPage, context: TenantContext) -> str | EngineError:
+        """The first page reader's text that arrives, or the last error when all failed."""
+        error = EngineError("there is no page reader")
         for reader in self._page_readers:
             result = reader.extract(page, context)
             if isinstance(result, Ok):
                 return "\n".join(block.text for block in result.value)
             assert isinstance(result, Err)
+            error = result.error
             self._log.warning(
                 "page_reader_failed",
                 page=page.number,
                 engine=reader.name,
                 error=str(result.error),
             )
-        return None
+        return error
 
     @staticmethod
     def _second_opinions(
-        reading: str | None,
+        reading: str | EngineError,
         lines: Sequence[OCRLine],
         contested: Sequence[tuple[int, Sequence[OCRLine]]],
     ) -> list[Suggestion]:
         """A suggestion or a flag for each contested line the reading does not confirm."""
-        if reading is None:
+        if isinstance(reading, EngineError):
             return [flag(lines[index], VLM_UNAVAILABLE) for index, _ in contested]
         texts = ["", *(line.text for line in lines), ""]
         judged = (

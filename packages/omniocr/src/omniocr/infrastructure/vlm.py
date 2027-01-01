@@ -68,6 +68,9 @@ class VLMEngine(IOCREngine):
     # model's reasoning counts toward the limit too. Only used tokens are billed.
     max_tokens = 8192
     timeout_s = 120
+    # Repeat only for a slow, busy or broken server. An answer that cannot be used
+    # would most likely come back the same at temperature 0, and is paid for.
+    retry = True
 
     def __init__(
         self,
@@ -92,16 +95,14 @@ class VLMEngine(IOCREngine):
             timeout_s=self.timeout_s,
             site_url=site_url,
             site_name=site_name,
+            retry=self.retry,
         )
         self._model = model
         self._prompt = prompt
         self._max_edge_px = max_edge_px
 
     def __repr__(self) -> str:
-        key = self._client.api_key
-        masked = key[:8] + "..." + key[-4:] if len(key) > 12 else "***"
-        url = self._client.api_url
-        return f"VLMEngine(model={self._model!r}, api_url={url!r}, api_key={masked!r})"
+        return f"VLMEngine(model={self._model!r}, api_url={self._client.api_url!r})"
 
     def extract(
         self, page: RawPage, context: TenantContext
@@ -194,14 +195,20 @@ class VLMEngine(IOCREngine):
         ``scale`` is the factor ``_downscale`` applied to the image before it
         was sent. Coordinates come back in the sent image's pixel space, so
         they are divided by it to land back in full-page space.
+
+        Raises ``ValueError`` (which ``extract`` turns into an ``Err``) when the
+        answer was cut off at ``max_tokens``: the page would look fully read.
         """
         run = self._engine_run()
         blocks: list[OCRBlock] = []
 
         try:
-            text = data["choices"][0]["message"]["content"]
+            choice = data["choices"][0]
+            text = choice["message"]["content"]
         except (KeyError, IndexError, TypeError):
             return blocks
+        if choice.get("finish_reason") == "length":
+            raise ValueError(f"the answer was cut off at {self.max_tokens} tokens")
 
         for index, line in enumerate(text.strip().split("\n")):
             line = line.strip()
@@ -229,6 +236,8 @@ class VLMEngine(IOCREngine):
                     round(x2 / scale),
                     round(y2 / scale),
                 )
+            # Only the text is used, so a box a little off the page must not lose it.
+            x, y = max(0, x), max(0, y)
             bbox = BBox(x=x, y=y, w=max(1, x2 - x), h=max(1, y2 - y))
             blocks.append(
                 OCRBlock(

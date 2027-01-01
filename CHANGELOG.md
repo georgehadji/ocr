@@ -8,6 +8,24 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ## [Unreleased]
 
+### Changed — small fixes in the command line, the settings and the vision model reader
+
+- `omniocr eval --baseline` no longer passes when the file has no entry for a script that was evaluated. It names those
+  scripts on stderr and in the new JSON key `not_in_baseline`, `ok` is false, and it exits with 2. The results are still
+  printed. If another script exceeded its baseline, both are reported and the exit code is 1. The file needs one entry
+  for each script (`modern`), not for each page (`modern-1`). A file that cannot be used is refused before the
+  evaluation starts.
+- `omniocr run` refuses `--max-pages` below 1, and `--variants` other than 1, 3 or 4, before any work starts.
+- A vision model's answer that was cut off at the token limit counts as a failure, not as a whole page. The engines'
+  text stays as it is. Each doubtful line is flagged `vlm_unavailable`; a page on which the engines read nothing gets a
+  warning that names the error, as it now does for every failure of a vision model.
+- A page is sent to the cloud vision model a second time only when the server is slow, busy or broken. An answer that
+  was cut off, or that has no lines in the expected form, is no longer asked and paid for again.
+- A line whose box starts a little off the page no longer makes the whole answer fail.
+- The text form (`repr`) of the vision model reader no longer contains any part of its key.
+- An empty `OMNIOCR_UNLIMITED_OCR_URL` means that it is not set.
+- A slow call that started before an engine's circuit opened no longer closes it or makes the wait longer.
+
 ### Changed — ALTO and PAGE files pass their official schemas
 
 The exports now pass ALTO 4.4 and PAGE 2019-07-15. No information is lost, but fields that the schemas do not allow have

@@ -324,3 +324,49 @@ def test_a_success_while_closed_logs_nothing(caplog) -> None:
         CircuitBreakerEngine(Fine()).extract(None, TenantContext("o", "u", "d"))
 
     assert [r for r in caplog.records if r.getMessage() == "state_transition"] == []
+
+
+class _DuringCall:
+    """Runs ``during`` inside the first call, like a call that overtakes a slow one."""
+
+    name = "slow"
+
+    def __init__(self, first, later) -> None:
+        self.results = [first, later]
+        self.during = lambda: None
+
+    def extract(self, page, context):
+        if len(self.results) == 2:
+            result = self.results.pop(0)
+            self.during()
+            return result
+        return self.results[0]
+
+
+def test_a_slow_success_from_before_the_circuit_opened_does_not_close_it() -> None:
+    context = TenantContext("o", "u", "d")
+    engine = _DuringCall(Ok(()), Err(EngineError("down")))
+    breaker = CircuitBreakerEngine(engine, failure_threshold=1, reset_timeout=5, clock=lambda: 0.0)
+    engine.during = lambda: breaker.extract(None, context)
+
+    assert breaker.extract(None, context).is_ok()  # the caller still gets its text
+    assert breaker.state == "open"
+
+
+def test_a_slow_failure_from_before_the_circuit_opened_does_not_restart_the_wait() -> None:
+    context = TenantContext("o", "u", "d")
+    now = [0.0]
+    engine = _DuringCall(Err(EngineError("slow")), Err(EngineError("down")))
+    breaker = CircuitBreakerEngine(
+        engine, failure_threshold=1, reset_timeout=5, clock=lambda: now[0]
+    )
+
+    def overtaken() -> None:
+        breaker.extract(None, context)  # opens the circuit at 0
+        now[0] = 4.0
+
+    engine.during = overtaken
+    breaker.extract(None, context)
+    now[0] = 5.0
+
+    assert "circuit is open" not in str(breaker.extract(None, context).error)

@@ -161,7 +161,7 @@ class Settings:
             vlm_api_key=values.get("OMNIOCR_VLM_API_KEY"),
             vlm_api_url=values.get("OMNIOCR_VLM_API_URL", "").strip() or None,
             proofread_models=_env_list(values.get("OMNIOCR_PROOFREAD_MODELS", "")),
-            unlimited_ocr_url=values.get("OMNIOCR_UNLIMITED_OCR_URL"),
+            unlimited_ocr_url=values.get("OMNIOCR_UNLIMITED_OCR_URL", "").strip() or None,
             upload_dir=Path(values.get("OMNIOCR_UPLOAD_DIR", "uploads")),
             result_dir=Path(values.get("OMNIOCR_RESULT_DIR", "results")),
             job_timeout_s=_env_int(values, "OMNIOCR_JOB_TIMEOUT_S", _DEFAULT_JOB_TIMEOUT_S),

@@ -254,8 +254,8 @@ def create_ensemble_pipeline(
     — set ``vlm_api_url`` to use a different OpenAI-compatible provider. The
     defaults are not restated here: this root previously hardcoded an OpenAI
     fallback URL while passing an OpenRouter model id, which sent
-    ``google/...`` to a provider that does not serve it. The VLM is wrapped in
-    ``RetryingEngine`` for transient-failure resilience.
+    ``google/...`` to a provider that does not serve it. The VLM repeats
+    a request itself, once, and only when the server is slow, busy or broken.
     When ``calamari_model_glob`` is provided, a
     Calamari subprocess engine (GPLv3, never imported) joins the same scripts
     as a voter, also in a ``RetryingEngine``.
@@ -299,13 +299,11 @@ def create_ensemble_pipeline(
         )
     if vlm_api_key is not None and proofreader is None:
         page_readers.append(
-            RetryingEngine(
-                VLMEngine(
-                    api_key=vlm_api_key,
-                    api_url=vlm_api_url or DEFAULT_VLM_API_URL,
-                    model=vlm_model,
-                    max_edge_px=vlm_max_edge_px,
-                )
+            VLMEngine(
+                api_key=vlm_api_key,
+                api_url=vlm_api_url or DEFAULT_VLM_API_URL,
+                model=vlm_model,
+                max_edge_px=vlm_max_edge_px,
             )
         )
 

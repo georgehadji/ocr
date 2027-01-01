@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from omniocr.composition.desktop import create_ensemble_pipeline
 from omniocr.domain.models import TenantContext
 from omniocr.domain.result import Err
 from omniocr.infrastructure.chat_client import MAX_RETRY_WAIT_S, ChatClient
@@ -198,3 +199,42 @@ def test_a_refused_call_of_the_page_reader_does_not_show_the_key(
 
     assert isinstance(result, Err)
     assert "401" in str(result.error) and KEY not in str(result.error)
+
+
+LINE = "10,10,210,30|α"
+CUT_OFF = {"choices": [{"message": {"content": LINE}, "finish_reason": "length"}]}
+CHAT = {"choices": [{"message": {"content": "Here is the text."}}]}
+READ = {"choices": [{"message": {"content": LINE}, "finish_reason": "stop"}]}
+
+
+@pytest.mark.parametrize(
+    ("reader", "outcomes", "calls", "is_read"),
+    [
+        ({"vlm_api_key": KEY}, [CUT_OFF, READ], 1, False),
+        ({"vlm_api_key": KEY}, [CHAT, READ], 1, False),
+        ({"vlm_api_key": KEY}, [_http_error(503), READ], 2, True),
+        ({"unlimited_ocr_url": "http://localhost:30000/v1"}, [TimeoutError(), READ], 1, False),
+    ],
+    ids=["cut-off", "chat-style", "503", "unlimited-ocr-timeout"],
+)
+def test_a_page_reader_repeats_only_for_trouble_on_the_server(
+    serve: Callable[..., _Server],
+    waits: list[float],
+    reader: dict[str, str],
+    outcomes: list[Any],
+    calls: int,
+    is_read: bool,
+) -> None:
+    """Through the real wiring, so a wrapper that repeats the call would show."""
+    server = serve(*outcomes)
+    pipeline = create_ensemble_pipeline(
+        tesseract_language="grc",
+        kraken_model_path="x.mlmodel",
+        **reader,  # type: ignore[arg-type]
+    )
+    [engine] = pipeline._page_readers
+
+    result = engine.extract(ImagePage(1, b"image", 400, 100), TenantContext("o", "u", "desktop"))
+
+    assert len(server.requests) == calls
+    assert result.is_ok() is is_read

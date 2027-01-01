@@ -55,6 +55,9 @@ class CircuitBreakerEngine(IOCREngine):
     leave the circuit already expired. After that, exactly one call is let
     through as a probe (HALF_OPEN) and the rest are refused until it settles:
     success closes the circuit, failure re-opens it for a fresh timeout.
+
+    A result counts only if the state has not changed since its call started:
+    a slow call from before the circuit opened says nothing about it now.
     """
 
     def __init__(
@@ -75,6 +78,7 @@ class CircuitBreakerEngine(IOCREngine):
         self._clock = clock
         self._failures = 0
         self._state = _State.CLOSED
+        self._generation = 0  # one more at every change of state
         self._opened_at = 0.0
         self._lock = Lock()
 
@@ -92,6 +96,7 @@ class CircuitBreakerEngine(IOCREngine):
             extra={"engine": self.name, "from_state": self._state.value, "to_state": to.value},
         )
         self._state = to
+        self._generation += 1
 
     def extract(
         self, page: RawPage, context: TenantContext
@@ -103,25 +108,29 @@ class CircuitBreakerEngine(IOCREngine):
                 if self._clock() - self._opened_at < self._reset_timeout:
                     return Err(EngineError(f"{self.name} circuit is open"))
                 self._move(_State.HALF_OPEN)  # this caller is the one probe
+            generation = self._generation
 
         try:
             result = self.engine.extract(page, context)
         except BaseException:
             # A probe that raises must not leave the circuit stuck half-open.
-            self._record_failure()
+            self._record_failure(generation)
             raise
         if isinstance(result, Ok):
             with self._lock:
-                self._failures = 0
-                self._move(_State.CLOSED)
+                if generation == self._generation:
+                    self._failures = 0
+                    self._move(_State.CLOSED)
             return Ok(tuple(result.value))
 
         assert isinstance(result, Err)
-        self._record_failure()
+        self._record_failure(generation)
         return Err(result.error)
 
-    def _record_failure(self) -> None:
+    def _record_failure(self, generation: int) -> None:
         with self._lock:
+            if generation != self._generation:
+                return
             self._failures += 1
             if self._state is _State.HALF_OPEN or self._failures >= self._failure_threshold:
                 self._move(_State.OPEN)

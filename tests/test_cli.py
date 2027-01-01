@@ -906,3 +906,92 @@ def test_run_reports_the_characters_that_xml_cannot_hold(tmp_path, capsys, monke
         (2, "replaced_characters"),
     ]
     assert "page 2: characters that XML does not allow, written as U+FFFD: 1\n" in output.err
+
+
+# ---------------------------------------------------------------- option checks
+
+
+@pytest.mark.parametrize(
+    "option",
+    [("--max-pages", "0"), ("--max-pages", "-1"), ("--variants", "0")]
+    + [("--variants", "2"), ("--variants", "5")],
+)
+def test_a_count_that_cannot_work_is_refused_while_parsing(option, capsys) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["run", "book.pdf", "--out", "book.txt", *option])
+    assert stopped.value.code == cli.EXIT_USAGE
+    assert option[0] in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- eval --baseline
+
+
+def _run_eval(tmp_path, monkeypatch, capsys, baseline: str, *options: str):
+    """Evaluate one modern and one ancient page; the engine reads both as "α"."""
+    from PIL import Image
+
+    from omniocr.domain.models import BBox, Confidence, OCRBlock
+    from omniocr.domain.result import Ok
+
+    class _Engine:
+        name = "stub"
+
+        def extract(self, page, context):
+            return Ok((OCRBlock("b", "α", Confidence(1.0), BBox(0, 0, 10, 10)),))
+
+    (tmp_path / "test").mkdir()
+    for name, truth in (("modern-1", "α"), ("ancient-1", "β")):
+        Image.new("L", (20, 20), 255).save(tmp_path / "test" / f"{name}.png")
+        (tmp_path / "test" / f"{name}.txt").write_text(truth, encoding="utf-8")
+    path = tmp_path / "baseline.json"
+    path.write_text(baseline, encoding="utf-8")
+    monkeypatch.setattr(cli, "_build_eval_engine", lambda args: _Engine())
+    code = cli.main(["eval", "--corpus", str(tmp_path), "--baseline", str(path), *options])
+    return code, capsys.readouterr()
+
+
+GOOD, BAD = '{"cer": 1.0, "wer": 1.0}', '{"cer": 0.0, "wer": 0.0}'
+
+
+@pytest.mark.parametrize(
+    ("baseline", "code", "regressed", "missing"),
+    [
+        (f'{{"modern": {GOOD}, "ancient": {GOOD}}}', cli.EXIT_OK, [], []),
+        (f'{{"modern": {GOOD}}}', cli.EXIT_USAGE, [], ["ancient"]),
+        # Both are reported, and the measured regression decides the exit code.
+        (f'{{"ancient": {BAD}}}', cli.EXIT_FAILURE, ["ancient"], ["modern"]),
+        ("{}", cli.EXIT_USAGE, [], ["ancient", "modern"]),
+    ],
+)
+def test_eval_names_each_script_the_baseline_lacks(
+    tmp_path, monkeypatch, capsys, baseline, code, regressed, missing
+) -> None:
+    got, output = _run_eval(tmp_path, monkeypatch, capsys, baseline, "--json")
+    report = json.loads(output.out)
+
+    assert got == code
+    assert report["ok"] is (code == cli.EXIT_OK)
+    assert report["regressed"] == regressed
+    assert sorted(report["not_in_baseline"]) == missing
+    assert set(report["per_script_cer"]) == {"modern", "ancient"}  # still measured and shown
+    assert all(script in output.err for script in missing)
+
+
+@pytest.mark.parametrize("name", ["baselines.json", "engine_baselines.json"])
+def test_a_baseline_file_for_pages_is_explained(tmp_path, monkeypatch, capsys, name) -> None:
+    pages = (Path(__file__).parent / "corpus" / name).read_text(encoding="utf-8")
+    code, output = _run_eval(tmp_path, monkeypatch, capsys, pages)
+
+    assert code == cli.EXIT_USAGE
+    assert "one entry for each script" in output.err
+    assert "not for each page" in output.err
+    assert "modern     cer=0.0000" in output.out
+
+
+@pytest.mark.parametrize(
+    "baseline", ["not json", "[]", '{"modern": {"cer": 0.1}}', '{"modern": {"cer": NaN, "wer": 0}}']
+)
+def test_a_baseline_that_cannot_be_used_is_refused(tmp_path, monkeypatch, capsys, baseline) -> None:
+    code, output = _run_eval(tmp_path, monkeypatch, capsys, baseline)
+    assert code == cli.EXIT_USAGE
+    assert "cannot use the baseline" in output.err
