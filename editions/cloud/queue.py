@@ -13,7 +13,7 @@ from redis.exceptions import RedisError
 from omniocr.domain.errors import QueueError
 from omniocr.ports.interfaces import IJobQueue, JobState, JobStatus
 
-from editions.common.worker import pages_summary, upload_exists
+from editions.common.worker import done_status, upload_exists
 
 _LOG = logging.getLogger("omniocr.cloud.queue")
 
@@ -64,8 +64,7 @@ class CeleryJobQueue(IJobQueue):
             raw = result.state
             state = _STATES.get(raw)
             if state is JobState.DONE:
-                total, failed = pages_summary(getattr(result, "result", None))
-                return JobStatus(state, pages_total=total, pages_failed=failed)
+                return done_status(getattr(result, "result", None))
             if state is JobState.FAILED:
                 return JobStatus(
                     state, reason=_failure_reason(raw, getattr(result, "result", None))

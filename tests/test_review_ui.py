@@ -32,9 +32,11 @@ from omniocr.domain.models import (  # noqa: E402
     DocumentPage,
     DocumentStructure,
     OCRLine,
+    PageWarning,
     RegionType,
     Script,
     Suggestion,
+    WarningKind,
     document_id,
 )
 from omniocr.domain.proofreading import LineText, ProofreadReport  # noqa: E402
@@ -54,6 +56,7 @@ def _app(
     unverified_text: str = "",
     proofread: ProofreadReport | None = None,
     image: bytes = b"",
+    warnings: tuple[PageWarning, ...] = (),
 ) -> AppTest:
     """Run the script once. State must be seeded here: AppTest drops it after a run."""
     page = DocumentPage(
@@ -74,6 +77,7 @@ def _app(
         suggestions=suggestions,
         unverified_text=unverified_text,
         proofread=proofread,
+        warnings=warnings,
     )
     app = AppTest.from_file(str(_UI), default_timeout=60)
     app.session_state["review_document"] = build_review_document(DocumentStructure(pages=(page,)))
@@ -242,6 +246,23 @@ def test_an_unverified_page_reading_is_shown_as_plain_text() -> None:
     assert not app.exception
     assert [element.value for element in app.text] == ["<b>τὸ</b> *τέρμα*"]
     assert not _app(edit_mode=False).text
+
+
+def test_words_outside_every_line_and_a_failed_engine_are_shown() -> None:
+    app = _app(
+        edit_mode=False,
+        warnings=(
+            PageWarning(
+                WarningKind.UNPLACED_TEXT, "outside", "<b>σχόλιον</b>", BBox(400, 20, 9, 9)
+            ),
+            PageWarning(WarningKind.ENGINE_FAILED, "kraken: down"),
+        ),
+    )
+
+    assert not app.exception
+    assert [element.value for element in app.text] == ["near line 1: <b>σχόλιον</b>"]
+    assert any("kraken: down" in element.value for element in app.warning)
+    assert any("on 1 pages: 1" in element.value for element in app.sidebar.caption)
 
 
 def test_new_session_with_unsaved_edits_asks_before_discarding() -> None:

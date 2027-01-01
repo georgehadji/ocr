@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -648,6 +649,43 @@ def test_run_exits_ok_when_only_some_pages_are_blank(tmp_path, capsys, monkeypat
     assert payload["ok"] is True
     assert payload["failures"] == []
     assert payload["empty_pages"] == [1, 3]
+
+
+def test_run_lists_warnings_and_still_exits_ok(tmp_path, capsys, monkeypatch) -> None:
+    from omniocr.domain.models import PageWarning, WarningKind
+    from omniocr.domain.result import Ok
+
+    warned = replace(
+        _page(4, lines=(_line("l1", "ok"),)),
+        warnings=(
+            PageWarning(WarningKind.UNPLACED_TEXT, "read outside every line", "σχόλιον"),
+            PageWarning(WarningKind.UNPLACED_TEXT, "read outside every line", "12"),
+            PageWarning(WarningKind.ENGINE_FAILED, "kraken: down"),
+        ),
+    )
+    source = tmp_path / "in.pdf"
+    source.write_bytes(b"fake-pdf")
+    stub = _StubOrchestrator([warned], Ok(b"ok"))
+    monkeypatch.setattr(cli, "_build_pipeline", lambda args, exporter: stub)
+    monkeypatch.setattr(cli, "_build_exporter", lambda fmt, payload: object())
+
+    code = cli.main(["run", str(source), "--out", str(tmp_path / "out.txt"), "--json"])
+
+    output = capsys.readouterr()
+    payload = json.loads(output.out)
+    assert (code, payload["ok"], payload["failures"]) == (cli.EXIT_OK, True, [])
+    assert payload["warnings"] == [
+        {
+            "page": 4,
+            "type": "unplaced_text",
+            "message": "read outside every line",
+            "text": "σχόλιον",
+        },
+        {"page": 4, "type": "unplaced_text", "message": "read outside every line", "text": "12"},
+        {"page": 4, "type": "engine_failed", "message": "kraken: down"},
+    ]
+    assert "page 4: left out 2 words read outside every line: σχόλιον 12\n" in output.err
+    assert "page 4: an engine failed: kraken: down\n" in output.err
 
 
 def test_run_exits_failure_when_every_page_is_blank(tmp_path, capsys, monkeypatch) -> None:

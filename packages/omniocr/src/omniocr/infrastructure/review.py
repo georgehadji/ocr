@@ -37,6 +37,7 @@ from omniocr.domain.models import (
     Script,
     Suggestion,
     SuggestionKind,
+    WarningKind,
     apply_suggestions,
 )
 from omniocr.domain.proofreading import ProofreadReport
@@ -169,6 +170,30 @@ def reviewed_document(
         )
 
     return DocumentStructure(pages=tuple(reviewed_page(page) for page in review.pages))
+
+
+def unplaced_by_line(page: ReviewPage) -> list[tuple[int, str]]:
+    """The words read outside every line, by the number of the line each is nearest to.
+
+    Lines count from 1, as the page picture numbers them; 0 on a page without lines.
+    """
+
+    def distance(word: BBox, line: BBox) -> int:
+        across = max(line.x - word.right, word.x - line.right, 0)
+        down = max(line.y - word.bottom, word.y - line.bottom, 0)
+        return across**2 + down**2
+
+    words: dict[int, list[str]] = {}
+    for warning in page.source.warnings:
+        if warning.kind is WarningKind.UNPLACED_TEXT and warning.bbox is not None:
+            box = warning.bbox
+            nearest = min(
+                enumerate(page.lines, start=1),
+                key=lambda item: distance(box, item[1].bbox),
+                default=(0, None),
+            )[0]
+            words.setdefault(nearest, []).append(warning.text)
+    return [(number, " ".join(texts)) for number, texts in sorted(words.items())]
 
 
 def group_suggestions_by_reason(

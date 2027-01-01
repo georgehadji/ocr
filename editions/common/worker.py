@@ -20,7 +20,7 @@ from omniocr.domain.result import Err
 from omniocr.infrastructure.atomic_write import write_atomic
 from omniocr.infrastructure.config import Settings
 from omniocr.infrastructure.prometheus_metrics import WorkerMetrics
-from omniocr.ports.interfaces import JobState
+from omniocr.ports.interfaces import JobState, JobStatus
 
 _LOG = logging.getLogger("omniocr.worker")
 
@@ -77,13 +77,22 @@ def failure_reason(exc_text: str | None) -> str:
     return "job failed"
 
 
-def pages_summary(value: object) -> tuple[int | None, int | None]:
-    """``(pages_total, pages_failed)`` from a worker's return value, or ``(None, None)``."""
+def done_status(value: object) -> JobStatus:
+    """A finished job's status, with the page counts from its worker's return value.
+
+    A result from before ``pages_warned`` keeps its other two counts.
+    """
     if isinstance(value, dict):
         total, failed = value.get("pages_total"), value.get("pages_failed")
+        warned = value.get("pages_warned")
         if isinstance(total, int) and isinstance(failed, int):
-            return total, failed
-    return None, None
+            return JobStatus(
+                JobState.DONE,
+                pages_total=total,
+                pages_failed=failed,
+                pages_warned=warned if isinstance(warned, int) else None,
+            )
+    return JobStatus(JobState.DONE)
 
 
 def upload_exists(upload_dir: Path, job_id: str) -> bool:
@@ -206,6 +215,7 @@ def run_job(
         return {
             "pages_total": len(pages),
             "pages_failed": sum(1 for page in pages if page.failures),
+            "pages_warned": sum(1 for page in pages if page.warnings),
         }
     finally:
         upload.unlink(missing_ok=True)

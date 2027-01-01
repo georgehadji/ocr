@@ -8,6 +8,15 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ## [Unreleased]
 
+### Added — warnings for text outside the lines and for a failed engine
+
+- A word that an engine read where no line was found is now reported. Before, it was dropped without a trace. The review
+  UI lists these words with the line each is nearest to, and `omniocr run` prints them. They are not exported.
+- When one engine fails on a page that another one read, the page says so. Before, only the log did.
+- `omniocr run --json` has a `warnings` list, and a finished job's status has `pages_warned`. Warnings do not change the
+  exit code.
+- A word inside two lines goes to the smaller one, when one line lies inside the box of a larger one.
+
 ### Fixed — settings that never reached the containers
 
 - Both `docker-compose.yml` files pass on `OMNIOCR_MAX_UPLOAD_BYTES`. It was documented but ignored in a container.

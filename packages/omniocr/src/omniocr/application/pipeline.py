@@ -36,12 +36,14 @@ from omniocr.domain.models import (
     OCRLine,
     OCRBlock,
     PageFailure,
+    PageWarning,
     PipelineEvent,
     PipelineStage,
     Script,
     Suggestion,
     TenantContext,
     UnreadablePage,
+    WarningKind,
     page_scoped_id,
 )
 from omniocr.domain.proofreading import ProofreadReport
@@ -556,6 +558,8 @@ class PipelineOrchestrator:
         )
 
         failed_engines: list[str] = []
+        engine_errors: dict[str, str] = {}  # the first one of each engine that failed
+        unplaced: list[OCRBlock] = []
         page_lines: list[OCRLine] = []
         suggestions: list[Suggestion] = []
         contested: list[tuple[int, Sequence[OCRLine]]] = []
@@ -581,6 +585,7 @@ class PipelineOrchestrator:
                             engine_results[engine_key] = ()
                             engine_name = getattr(engine, "name", type(engine).__name__)
                             failed_engines.append(f"{engine_name}: {extracted.error}")
+                            engine_errors.setdefault(engine_name, failed_engines[-1])
                             self._log.warning(
                                 "engine_failed",
                                 page=raw_page.number,
@@ -591,8 +596,13 @@ class PipelineOrchestrator:
                         else:
                             assert isinstance(extracted, Ok)
                             engine_results[engine_key] = extracted.value
-                        engine_assignments[engine_key] = self._assign_blocks(
-                            segment_values, engine_results[engine_key]
+                        assigned = self._assign_blocks(segment_values, engine_results[engine_key])
+                        engine_assignments[engine_key] = assigned
+                        placed = {id(block) for group in assigned.values() for block in group}
+                        unplaced.extend(
+                            block
+                            for block in engine_results[engine_key]
+                            if id(block) not in placed and block.text.strip()
                         )
                     # All of an engine's blocks inside this segment belong to
                     # the SAME line, so they compose into one candidate.
@@ -687,6 +697,9 @@ class PipelineOrchestrator:
                     stage=PipelineStage.SEGMENT,
                 )
             )
+        warnings = self._unplaced_warnings(unplaced)
+        if warnings:
+            self._log.warning("text_outside_lines", page=raw_page.number, words=len(warnings))
         # Every engine that ran on this page failed: the lines are the layout
         # boxes with no text. Kept so a reviewer sees the geometry, but the
         # page must not read as a clean one.
@@ -698,6 +711,10 @@ class PipelineOrchestrator:
                     stage=PipelineStage.RECOGNISE,
                 )
             )
+        else:
+            warnings.extend(
+                PageWarning(WarningKind.ENGINE_FAILED, error) for error in engine_errors.values()
+            )
 
         page = DocumentPage(
             number=raw_page.number,
@@ -707,6 +724,7 @@ class PipelineOrchestrator:
             suggestions=tuple(suggestions),
             failures=tuple(failures),
             unverified_text=unverified_text,
+            warnings=tuple(warnings),
         )
         return self._proofread(raw_page, page, context)
 
@@ -851,21 +869,39 @@ class PipelineOrchestrator:
         lines above and below, which is exactly what the first full run
         produced: overlapping, lossy repetitions of the same sentence.
 
-        Ties keep the earliest segment, so the choice stays in reading order
-        and is deterministic. A block that overlaps nothing is dropped here —
-        the segment then has no candidate and falls back to its own text.
+        A line can lie inside the box of a larger one, and then both hold the
+        whole word: the smaller line is the closer fit. Ties after that keep the
+        earliest segment, so the choice stays in reading order and is
+        deterministic. A block that overlaps nothing is left out here, and the
+        page reports it as a warning.
         """
         assignment: dict[int, list[OCRBlock]] = {}
         for block in blocks:
-            best_index = -1
-            best_area = 0
-            for index, segment in enumerate(segments):
-                area = cls._overlap_area(segment.bbox, block.bbox)
-                if area > best_area:
-                    best_index, best_area = index, area
-            if best_index >= 0:
-                assignment.setdefault(best_index, []).append(block)
+            fits = [
+                (area, -segment.bbox.w * segment.bbox.h, -index)
+                for index, segment in enumerate(segments)
+                if (area := cls._overlap_area(segment.bbox, block.bbox))
+            ]
+            if fits:
+                assignment.setdefault(-max(fits)[2], []).append(block)
         return assignment
+
+    @classmethod
+    def _unplaced_warnings(cls, blocks: Sequence[OCRBlock]) -> list[PageWarning]:
+        """A warning for each word outside every line, once for a word that several engines read."""
+        kept: list[OCRBlock] = []
+        for block in blocks:
+            if not any(
+                block.text == other.text and cls._overlap_area(block.bbox, other.bbox)
+                for other in kept
+            ):
+                kept.append(block)
+        return [
+            PageWarning(
+                WarningKind.UNPLACED_TEXT, "read outside every line", block.text, block.bbox
+            )
+            for block in kept
+        ]
 
     def export(
         self, document: DocumentStructure, context: TenantContext | None = None
