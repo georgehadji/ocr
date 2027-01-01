@@ -33,6 +33,10 @@ class ExportError(PipelineError):
     pass
 
 
+class TimeLimitReached(PipelineError):
+    """The caller asked the run to end with pages still to read."""
+
+
 class QueueError(PipelineError):
     """The job queue could not take, or report on, a job (broker unreachable)."""
 

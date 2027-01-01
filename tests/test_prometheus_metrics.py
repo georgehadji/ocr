@@ -96,6 +96,13 @@ def test_a_rejected_upload_is_not_counted_as_a_submitted_job(tmp_path: Path) -> 
     assert 'route="/ocr/submit",status="400"' in body
 
 
+def test_an_upload_refused_unread_is_counted_under_its_route(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    client.post("/ocr/submit", files={"file": ("p.png", b"x")})
+
+    assert 'route="/ocr/submit",status="401"' in _scrape(client)
+
+
 def test_page_events_become_page_counts_and_durations() -> None:
     metrics = WorkerMetrics()
     bus = PageMetricsBus(metrics)
@@ -121,7 +128,9 @@ class _Pipeline:
     def __init__(self, pages: tuple[DocumentPage, ...]) -> None:
         self._pages = pages
 
-    def run(self, data: bytes, context: TenantContext) -> Ok[DocumentStructure]:
+    def run(
+        self, data: bytes, context: TenantContext, keep_going: object = None
+    ) -> Ok[DocumentStructure]:
         return Ok(DocumentStructure(pages=self._pages))
 
     def export(self, document: DocumentStructure, context: TenantContext) -> Ok[bytes]:

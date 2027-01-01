@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections import deque
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from time import perf_counter
@@ -17,7 +18,14 @@ from omniocr.application.arbitration import (
 )
 from omniocr.application.post_correction import SuggestOnlyCorrector
 from omniocr.application.proofreading import Proofreader
-from omniocr.domain.errors import EngineError, ExportError, IngestError, LayoutError, PipelineError
+from omniocr.domain.errors import (
+    EngineError,
+    ExportError,
+    IngestError,
+    LayoutError,
+    PipelineError,
+    TimeLimitReached,
+)
 from omniocr.domain.models import (
     BBox,
     Confidence,
@@ -255,18 +263,24 @@ class PipelineOrchestrator:
         return (*(listed() if listed is not None else ()), *self._page_readers)
 
     def run(
-        self, document: bytes, context: TenantContext | None = None
+        self,
+        document: bytes,
+        context: TenantContext | None = None,
+        keep_going: Callable[[], bool] | None = None,
     ) -> Result[DocumentStructure, PipelineError]:
         """Recognize every page and assemble the document.
 
         A fold over the same lazy page path ``run_iteratively`` uses, so a
         single-shot run and a streamed run apply one per-page error rule and
         hold at most a bounded window of pages in memory.
+
+        ``keep_going`` is asked before each page; ``False`` ends the run with
+        ``TimeLimitReached``. Pages already being read are finished first.
         """
         ctx = _or_default(context)
         self._log.info("pipeline_start")
         try:
-            pages = tuple(self._pages(document, ctx))
+            pages = tuple(self._pages(document, ctx, keep_going))
         except PipelineError as exc:
             return Err(exc)
         if not pages:
@@ -330,27 +344,42 @@ class PipelineOrchestrator:
         except PipelineError as exc:
             self._log.error("pipeline_failed", error=str(exc))
 
-    def _pages(self, document: bytes, ctx: TenantContext) -> Iterator[DocumentPage]:
+    def _pages(
+        self,
+        document: bytes,
+        ctx: TenantContext,
+        keep_going: Callable[[], bool] | None = None,
+    ) -> Iterator[DocumentPage]:
         """The one page path: lazy, in page order, with a bounded window in flight.
 
         The source is consumed in the calling thread (PyMuPDF is not
         thread-safe); only recognition fans out. Events are published here,
         in page order, so event-bus adapters never see two threads at once.
         """
+
+        def check() -> None:
+            # Asked only with a page still to come: a finished book is never thrown away.
+            if keep_going is not None and not keep_going():
+                raise TimeLimitReached("the run was ended before its last page")
+
         raw_pages = self._page_source.stream(document)
         workers = self._max_workers or 1
         if workers <= 1:
             for raw_page in raw_pages:
+                check()
                 yield self._announce(*self._guarded(raw_page, ctx))
             return
         window: deque[Future[tuple[DocumentPage, float]]] = deque()
         with ThreadPoolExecutor(max_workers=workers) as executor:
             try:
                 for raw_page in raw_pages:
+                    check()
                     window.append(executor.submit(self._guarded, raw_page, ctx))
                     if len(window) >= 2 * workers:
                         yield self._announce(*window.popleft().result())
                 while window:
+                    if not window[0].done():
+                        check()
                     yield self._announce(*window.popleft().result())
             finally:
                 # A consumer that stops early abandons the queued pages.

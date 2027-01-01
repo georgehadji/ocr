@@ -33,7 +33,7 @@ KEY_B = {"Authorization": "Bearer key-b"}
 class _Pipeline:
     """Echoes the tenant and the size of what it read, so results are distinguishable."""
 
-    def run(self, data: bytes, context: TenantContext) -> Any:
+    def run(self, data: bytes, context: TenantContext, keep_going: object = None) -> Any:
         self._size = len(data)
         return Ok(DocumentStructure(pages=()))
 

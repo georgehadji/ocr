@@ -116,7 +116,7 @@ class _Pipeline:
         self._run = run_result or Ok(DocumentStructure(pages=()))
         self._export = export_result or Ok(b"# done")
 
-    def run(self, data: bytes, context: TenantContext) -> Any:
+    def run(self, data: bytes, context: TenantContext, keep_going: object = None) -> Any:
         return self._run
 
     def export(self, document: object, context: TenantContext) -> Any:

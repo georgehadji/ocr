@@ -322,7 +322,12 @@ request is refused. Submit with `POST /ocr/submit`, poll `GET /ocr/status/{id}`,
 download with `GET /ocr/result/{id}`. A tenant only ever sees its own jobs.
 Other settings: `OMNIOCR_UPLOAD_DIR`, `OMNIOCR_RESULT_DIR`,
 `OMNIOCR_JOB_TIMEOUT_S` (default 6 h), `OMNIOCR_RESULT_TTL_S` (default 7 days),
+`OMNIOCR_UPLOAD_TTL_S` (default 7 days),
 `OMNIOCR_CORS_ORIGINS` and `OMNIOCR_ALLOWED_HOSTS` (default `localhost` only).
+
+**The worker deletes old files.** When a job starts, it deletes results older than
+`OMNIOCR_RESULT_TTL_S` and uploads older than `OMNIOCR_UPLOAD_TTL_S`. Download results before
+then, and keep the upload limit above the longest time a job waits in the queue.
 
 ---
 

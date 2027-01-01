@@ -51,6 +51,7 @@ ALLOWED_IN_EDITIONS = (
     "omniocr.application.pipeline",
     "omniocr.application.proofreading",
     "omniocr.application.structure",
+    "omniocr.infrastructure.atomic_write",
     "omniocr.infrastructure.config",
     "omniocr.infrastructure.corrections_store",
     "omniocr.infrastructure.exporters",
