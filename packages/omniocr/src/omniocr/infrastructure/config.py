@@ -17,6 +17,7 @@ _DEFAULT_REDIS_URL = "redis://localhost:6379/0"
 _DEFAULT_MAX_WORKERS = 1
 _DEFAULT_JOB_TIMEOUT_S = 6 * 3600
 _DEFAULT_RESULT_TTL_S = 7 * 24 * 3600
+_DEFAULT_UPLOAD_TTL_S = 7 * 24 * 3600
 _DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1")
 # Public: the single source of truth for the Tesseract language stack.
 # Four different defaults for this one value used to be spread across the
@@ -63,6 +64,9 @@ class Settings:
     # A book takes hours: the queue's own timeout must not cut it short.
     job_timeout_s: int = _DEFAULT_JOB_TIMEOUT_S
     result_ttl_s: int = _DEFAULT_RESULT_TTL_S
+    # A worker deletes its upload when the job ends; this is for the ones a killed
+    # worker left. Longer than any job waits in the queue, or its upload goes too.
+    upload_ttl_s: int = _DEFAULT_UPLOAD_TTL_S
     # ``(api_key, tenant)`` pairs from ``OMNIOCR_API_KEYS="key:tenant,..."``.
     # No keys configured means every request is refused, not allowed.
     api_keys: tuple[tuple[str, str], ...] = field(default=(), repr=False)
@@ -80,8 +84,8 @@ class Settings:
             raise ValueError("max_upload_bytes must be positive")
         if not self.redis_url.strip():
             raise ValueError("redis_url must not be empty")
-        if self.job_timeout_s <= 0 or self.result_ttl_s <= 0:
-            raise ValueError("job_timeout_s and result_ttl_s must be positive")
+        if self.job_timeout_s <= 0 or self.result_ttl_s <= 0 or self.upload_ttl_s <= 0:
+            raise ValueError("job_timeout_s, result_ttl_s and upload_ttl_s must be positive")
         if self.max_workers < 1:
             raise ValueError("max_workers must be at least 1")
         # Warn, never raise: an existing environment that carries one of these
@@ -124,6 +128,11 @@ class Settings:
                     "OMNIOCR_PROOFREAD_MODELS is set but neither OMNIOCR_VLM_API_KEY nor "
                     "OMNIOCR_VLM_API_URL is: --proofread will not start"
                 )
+        if self.upload_ttl_s < self.job_timeout_s:
+            found.append(
+                "OMNIOCR_UPLOAD_TTL_S is below OMNIOCR_JOB_TIMEOUT_S: a job that waits behind "
+                "a long one can lose its upload before it starts"
+            )
         return tuple(found)
 
     @classmethod
@@ -151,6 +160,7 @@ class Settings:
             result_dir=Path(values.get("OMNIOCR_RESULT_DIR", "results")),
             job_timeout_s=_env_int(values, "OMNIOCR_JOB_TIMEOUT_S", _DEFAULT_JOB_TIMEOUT_S),
             result_ttl_s=_env_int(values, "OMNIOCR_RESULT_TTL_S", _DEFAULT_RESULT_TTL_S),
+            upload_ttl_s=_env_int(values, "OMNIOCR_UPLOAD_TTL_S", _DEFAULT_UPLOAD_TTL_S),
             api_keys=_env_api_keys(values.get("OMNIOCR_API_KEYS", "")),
             cors_origins=_env_list(values.get("OMNIOCR_CORS_ORIGINS", "")),
             allowed_hosts=_env_list(values.get("OMNIOCR_ALLOWED_HOSTS", ""))

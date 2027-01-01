@@ -15,7 +15,7 @@ from omniocr.infrastructure.config import Settings
 from omniocr.infrastructure.prometheus_metrics import PageMetricsBus, worker_metrics
 from omniocr.ports.interfaces import IEventBus
 
-from editions.common.worker import result_path, run_job, warn_if_vlm_enabled
+from editions.common.worker import result_path, run_job, start_job, warn_if_vlm_enabled
 
 
 def create_server_pipeline(
@@ -49,7 +49,15 @@ def run_ocr_job(job_id: str, upload: str, tenant: str) -> dict[str, int]:
     worker's own environment is the authority on how it should run.
     """
     settings = Settings.from_env()
+    start_job(settings, Path(upload))
     context = TenantContext(organization_id=tenant, user_id="worker", subscription_tier="server")
     metrics = worker_metrics()
     pipeline = create_server_pipeline(settings, PageMetricsBus(metrics))
-    return run_job(Path(upload), result_path(settings, job_id), pipeline, context, metrics)
+    return run_job(
+        Path(upload),
+        result_path(settings, job_id),
+        pipeline,
+        context,
+        metrics,
+        settings.job_timeout_s,
+    )

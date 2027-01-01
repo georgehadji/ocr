@@ -18,6 +18,18 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
   memory. An image over 150 million pixels is a failed page.
 - A PDF with a few other bytes before its header is read as a PDF. The API still refuses such a file with a 400.
 
+### Fixed — uploads and jobs in the server and cloud editions
+
+- An upload without a valid key, or over the size limit, is refused before its body is read. An upload that does not
+  declare its length is cut off at the limit.
+- `OMNIOCR_JOB_TIMEOUT_S` ends a job. Before, the page being read at that moment was marked as failed and the job went on.
+  The job now fails with "the job reached its time limit". A page that is already being read is finished first, so the
+  check comes a minute early.
+- **Old files are now deleted. Nothing deleted them before.** When a job starts, the worker deletes results older than
+  `OMNIOCR_RESULT_TTL_S` (7 days) and uploads older than the new `OMNIOCR_UPLOAD_TTL_S` (7 days). Copy any older result
+  you want to keep before you update. A job that waits in the queue for longer than `OMNIOCR_UPLOAD_TTL_S` loses its
+  upload and fails, so keep that setting above your longest wait. Only files the editions named themselves are deleted.
+
 ### Fixed — suggestions on the wrong word, and notes missing from reviewed files
 
 - A suggestion no longer moves to another copy of its word. With two proposals for a word that stands in a line twice,
