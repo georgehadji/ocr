@@ -13,21 +13,33 @@ forgoes a speedup.
 from __future__ import annotations
 
 import io
+import logging
 import unicodedata
-from typing import Any, Sequence
+from types import SimpleNamespace
+from typing import Any, Callable, Sequence
 
 import pytest
 
 from omniocr.application.pipeline import PipelineOrchestrator
 from omniocr.application.post_correction import SuggestOnlyCorrector
 from omniocr.domain.errors import EngineError
-from omniocr.domain.models import AgreementTier, OCRBlock, OCRLine, Script, TenantContext
+from omniocr.domain.models import (
+    AgreementTier,
+    OCRBlock,
+    OCRLine,
+    Script,
+    TenantContext,
+    WarningKind,
+)
 from omniocr.domain.result import Ok, Result
-from omniocr.infrastructure.ingest import RENDER_DPI, DocumentPageSource
+from omniocr.infrastructure.ingest import RENDER_DPI, DocumentPageSource, ImagePage
 from omniocr.infrastructure.text_layer import (
+    ACCENTED_LATIN_MAX,
     ENGINE_NAME,
     TEXT_COVERAGE_MIN,
+    UNUSABLE_SHARE_MAX,
     extract_text_layer,
+    text_layer_warnings,
 )
 from omniocr.ports.interfaces import RawPage
 from omniocr.ports.lexicon import SetLexicon
@@ -160,6 +172,124 @@ class TestGate:
     def _accepts(lines: int) -> bool:
         with _born_digital(lines=lines) as doc:
             return bool(extract_text_layer(doc[0], RENDER_DPI))
+
+
+def _page_of(*texts: str) -> Any:
+    """A page whose layer covers it and holds exactly these words."""
+    words = [(0.0, 0.0, 100.0, 50.0, text, 0, 0, i) for i, text in enumerate(texts)]
+    return SimpleNamespace(
+        get_images=lambda full: [],
+        get_text=lambda mode: words,
+        rect=SimpleNamespace(width=100.0, height=100.0),
+        rotation=0,
+        number=6,
+    )
+
+
+class TestCharacterGate:
+    """G3: the boxes of a page with a broken font are right, its characters are not."""
+
+    def test_greek_in_an_old_encoding_read_as_latin_is_recognized(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        line = "Το βυζαντινόν μνημείον της Θεσσαλονίκης".encode("iso8859-7").decode("latin-1")
+        doc = fitz.open()
+        page = doc.new_page(width=PAGE_WIDTH, height=PAGE_HEIGHT)
+        _write(page, [(40.0, 60.0 + 18.0 * i, line, 11.0) for i in range(32)])
+        assert extract_text_layer(page, RENDER_DPI), "the other gates must accept it"
+
+        with caplog.at_level(logging.INFO):
+            assert extract_text_layer(page, RENDER_DPI, Script.POLYTONIC) == ()
+
+        assert "page 1: text layer not used" in caplog.text
+        assert "accented Latin" in caplog.text
+
+    @pytest.mark.parametrize("word", ["\ue042\ue037", "λό\ue037ος", "λό\ufffdος", "\ufffd"])
+    def test_characters_without_a_meaning_are_recognized(
+        self, word: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.INFO):
+            assert extract_text_layer(_page_of("λόγος", word), 72, Script.POLYTONIC) == ()
+
+        assert "page 7" in caplog.text and "no Unicode meaning" in caplog.text
+
+    def test_a_symbol_font_bullet_does_not_cost_the_exact_text(self) -> None:
+        lines = extract_text_layer(_page_of("\uf0b7", "λόγος"), 72, Script.POLYTONIC)
+
+        assert [line.text for line in lines] == ["\uf0b7 λόγος"]
+
+    def test_the_share_of_unusable_characters_decides(self) -> None:
+        broken = round(UNUSABLE_SHARE_MAX * 100)
+
+        too_many = _page_of("α" * (100 - broken) + "\ue037" * broken)
+        few = _page_of("α" * (101 - broken) + "\ue037" * (broken - 1))
+
+        assert extract_text_layer(too_many, 72, Script.MODERN) == ()
+        (warning,) = text_layer_warnings(extract_text_layer(few, 72, Script.MODERN))
+        assert warning.kind is WarningKind.UNUSABLE_CHARACTERS
+        assert warning.message.endswith(": 1")
+
+    def test_a_page_of_nothing_but_unusable_characters_is_refused(self) -> None:
+        for page in (_page_of("\ufffd\ufffd"), _page_of("\ue037", "\ue042")):
+            assert extract_text_layer(page, 72, Script.MODERN) == ()
+
+    def test_the_share_of_accented_latin_letters_decides(self) -> None:
+        most = round(ACCENTED_LATIN_MAX * 100)
+
+        assert extract_text_layer(_page_of("ô" * most, "a" * (100 - most)), 72, Script.MODERN)
+        garbled = _page_of("ô" * (most + 1), "a" * (99 - most))
+        assert extract_text_layer(garbled, 72, Script.MODERN) == ()
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "The printed books of Venice, 1821, pp. 12-18",
+            "Les éditions grecques imprimées à Venise ont été réimprimées l'été",
+            "Die älteren Bücher wurden für die Märkte in Königsberg gedruckt",
+            "La impresión de los libros griegos empezó en España más tarde",
+            "Książki greckie były drukowane również później, według źródeł",
+            "Příliš žluťoučký kůň úpěl ďábelské ódy",
+            "Những cuốn sách đầu tiên được in bằng tiếng Việt ở đây rất đẹp",
+        ],
+    )
+    @pytest.mark.parametrize("change", [str.lower, str.upper])
+    def test_a_page_in_latin_letters_keeps_its_exact_text(
+        self, text: str, change: Callable[[str], str]
+    ) -> None:
+        text = change(text)
+        lines = extract_text_layer(_page_of(*text.split()), 72, Script.ANCIENT)
+
+        assert [line.text for line in lines] == [text]
+
+    @pytest.mark.parametrize("script", [Script.MIXED, Script.UNKNOWN])
+    def test_a_script_that_is_not_greek_is_not_judged(self, script: Script) -> None:
+        assert extract_text_layer(_page_of("ôïõ"), 72, script)
+        assert extract_text_layer(_page_of("ôïõ"), 72, Script.MODERN) == ()
+
+    @pytest.mark.parametrize("written", ["iso8859-7", "cp1253"])
+    @pytest.mark.parametrize("read", ["latin-1", "cp1252"])
+    @pytest.mark.parametrize("change", [str.lower, str.upper])
+    def test_greek_in_an_old_encoding_is_refused(
+        self, written: str, read: str, change: Callable[[str], str]
+    ) -> None:
+        text = change("Το βυζαντινόν μνημείον της Θεσσαλονίκης και η ιστορία του ναού, 1821")
+        words = text.encode(written).decode(read).split()
+
+        assert extract_text_layer(_page_of(*words), 72, Script.MODERN) == ()
+
+    def test_a_page_of_numbers_has_no_letters_to_judge(self) -> None:
+        assert extract_text_layer(_page_of("1821", "1825"), 72, Script.MODERN)
+
+    def test_a_refused_page_still_reaches_recognition(self) -> None:
+        line = "Το βυζαντινόν μνημείον".encode("iso8859-7").decode("latin-1")
+        doc = fitz.open()
+        page = doc.new_page(width=PAGE_WIDTH, height=PAGE_HEIGHT)
+        _write(page, [(40.0, 60.0 + 18.0 * i, line, 11.0) for i in range(32)])
+
+        (read,) = DocumentPageSource(script=Script.POLYTONIC).stream(doc.tobytes())
+
+        assert read.text_lines == ()
+        assert read.content[:4] == b"\x89PNG"
 
 
 class TestExtraction:
@@ -371,3 +501,15 @@ class TestPipeline:
         assert "not_in_empty_lexicon" in {s.reason for s in page.suggestions}
         # Suggest-only: the text itself is untouched (CLAUDE.md rule 1).
         assert all(line.text == GREEK_LINE for line in page.lines)
+
+
+def test_a_page_warning_reaches_the_document_and_the_text_is_unchanged() -> None:
+    lines = extract_text_layer(_page_of("α" * 99, "λό\ue037ος"), 72, Script.MODERN)
+    raw = ImagePage(7, b"", 100, 100, lines, text_layer_warnings(lines))
+
+    page = _orchestrator(_RecordingEngine())._process_page(raw, CONTEXT)
+
+    assert [(w.kind, w.message) for w in page.warnings] == [
+        ("unusable_characters", "characters without a meaning in the PDF's own text: 1")
+    ]
+    assert page.lines == lines and "λό\ue037ος" in page.lines[0].text

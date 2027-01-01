@@ -3,6 +3,7 @@ from __future__ import annotations
 import string
 
 import hypothesis.strategies as st
+import pytest
 from hypothesis import HealthCheck, given, settings
 
 from omniocr.application.structure.assembler import DocumentAssembler, unjoin
@@ -194,4 +195,40 @@ def test_whitespace_around_a_line_is_restored_by_unjoin() -> None:
 
     paragraph = _one_paragraph(texts, lexicon)
 
+    assert unjoin(paragraph) == texts
+
+
+@pytest.mark.parametrize(
+    "texts",
+    [
+        ("τῶν ἐτῶν 1821-", "1825 καὶ"),
+        ("σελ. 12-", "καὶ"),
+        ("ἔτος-", "1825"),
+        ("εἶπε --", "ναί"),
+        ("εἶπε--", "ναί"),
+        ("εἶπε—-", "ναί"),
+    ],
+)
+def test_a_range_or_a_dash_is_a_plain_line_break(texts: tuple[str, str]) -> None:
+    paragraph = _one_paragraph(texts)
+
+    assert paragraph.text == " ".join(texts)
+    assert paragraph.joins == ()
+    assert unjoin(paragraph) == texts
+
+
+@pytest.mark.parametrize(
+    ("texts", "text", "verdict"),
+    [
+        (("(εὐ-", "χή», καὶ"), "(εὐχή», καὶ", "joined_in_lexicon"),
+        (("«ἀντι-", "εὐχή.»"), "«ἀντι-εὐχή.»", "hyphen_in_lexicon"),
+    ],
+)
+def test_words_are_looked_up_without_their_punctuation(
+    texts: tuple[str, str], text: str, verdict: str
+) -> None:
+    paragraph = _one_paragraph(texts, SetLexicon("greek", ["εὐχή", "ἀντι-εὐχή"]))
+
+    assert paragraph.text == text
+    assert [join.verdict for join in paragraph.joins] == [verdict]
     assert unjoin(paragraph) == texts

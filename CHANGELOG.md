@@ -8,6 +8,19 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ## [Unreleased]
 
+### Fixed — unusable PDF text layers, and hyphens that do not break a word
+
+- For a Greek `--script`, a PDF page's own text is no longer used when its characters are unusable: at least 2% have no
+  meaning (replacement characters, or private-use characters inside a word), or most letters are accented Latin, the sign
+  of an old Greek encoding. The page is then recognized from its image, and the log names the page and the reason. A page
+  below 2% is used, and gets a page warning with the number of such characters, in the review UI, on stderr and in
+  `--json` as `unusable_characters`. The server and cloud job status counts the page in `pages_warned`. Pages in plain Latin letters, such as a
+  bibliography, keep their exact text.
+- With `--structure`, a hyphen next to a digit (`1821-` / `1825`) and two dashes at the end of a line no longer join the
+  two lines into one word.
+- `--structure` now looks joined words up in the word lists, without the punctuation around them. Before, no list reached
+  it, so every join was marked as unverified.
+
 ### Changed — the Kraken model is never chosen by filename
 
 - A `models/manifest.json` that cannot be read is an error that names the file. Before, it counted as an empty one. The

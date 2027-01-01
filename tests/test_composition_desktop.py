@@ -11,7 +11,9 @@ import pytest
 
 from omniocr.composition import desktop
 from omniocr.composition.desktop import create_ensemble_pipeline, create_tesseract_pipeline
+from omniocr.domain.models import Script
 from omniocr.infrastructure.model_manifest import resolve_kraken_model
+from omniocr.ports.lexicon import SetLexicon
 
 
 def test_tesseract_pipeline_defaults_to_sequential() -> None:
@@ -60,3 +62,30 @@ def test_ensemble_pipeline_resolves_an_empty_model_path_to_the_manifest_default(
 
     assert seen == [resolve_kraken_model()]
     assert seen[0].endswith("greek-polytonic_multibook.mlmodel")
+
+
+@pytest.mark.parametrize("ensemble", [False, True])
+def test_the_lexicons_are_loaded_once_and_shared(
+    monkeypatch: pytest.MonkeyPatch, ensemble: bool
+) -> None:
+    loaded: list[dict[Script, SetLexicon]] = []
+
+    def load() -> dict[Script, SetLexicon]:
+        loaded.append({Script.POLYTONIC: SetLexicon("greek", ["εὐχή"])})
+        return loaded[-1]
+
+    monkeypatch.setattr(desktop, "lexicons_by_script", load)
+    pipeline = (
+        create_ensemble_pipeline(
+            tesseract_language="grc",
+            kraken_model_path="not-a-real-model.mlmodel",
+            assemble_structure=True,
+        )
+        if ensemble
+        else create_tesseract_pipeline(assemble_structure=True)
+    )
+
+    (lexicons,) = loaded
+    shared = lexicons[Script.POLYTONIC]
+    assert pipeline._assembler.dehyphenator.lexicons[Script.POLYTONIC] is shared
+    assert pipeline._post_corrector._lexicons[Script.POLYTONIC] is shared

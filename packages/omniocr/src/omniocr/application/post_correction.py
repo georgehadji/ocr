@@ -23,7 +23,7 @@ from omniocr.domain.result import Ok, Result
 from omniocr.ports.interfaces import ILexicon, IPostCorrector
 
 
-def _lexicon_form(token: str) -> str:
+def lexicon_form(token: str) -> str:
     """NFC token without its attached punctuation, case kept.
 
     The confusion table has capital letters (``Α``/``A``) that a lowercased
@@ -51,7 +51,7 @@ def _lexicon_key(token: str) -> str:
     Only the *lookup* is normalized. The suggestion still reports the original
     token, so nothing rewrites the recognized text (CLAUDE.md rule 1).
     """
-    return _lexicon_form(token).lower()
+    return lexicon_form(token).lower()
 
 
 # Editorial punctuation that attaches to a word in printed Greek. Greek uses
@@ -209,7 +209,7 @@ class SuggestOnlyCorrector(IPostCorrector):
         if lexicon is not None:
             for match in _TOKEN.finditer(line.text):
                 token = match.group()
-                form = _lexicon_form(token)
+                form = lexicon_form(token)
                 lookup = form.lower()
                 if not lookup or lexicon.contains(lookup):
                     continue

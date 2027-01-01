@@ -416,6 +416,8 @@ def _render_warnings(page: ReviewPage) -> None:
     for warning in page.source.warnings:
         if warning.kind is WarningKind.ENGINE_FAILED:
             st.warning(f"An engine failed on this page, the others read it: {warning.message}")
+        elif warning.kind is WarningKind.UNUSABLE_CHARACTERS:
+            st.warning(f"Compare this page with the image: {warning.message}")
     outside = unplaced_by_line(page)
     if outside:
         count = sum(w.kind is WarningKind.UNPLACED_TEXT for w in page.source.warnings)

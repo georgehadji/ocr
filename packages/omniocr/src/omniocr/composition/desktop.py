@@ -168,7 +168,8 @@ def create_tesseract_pipeline(
     text_layer: bool = True,
 ) -> PipelineOrchestrator:
     """Build the desktop pipeline with the optional Tesseract engine enabled."""
-    assembler = DocumentAssembler() if assemble_structure else IdentityAssembler()
+    lexicons = lexicons_by_script()
+    assembler = DocumentAssembler(lexicons) if assemble_structure else IdentityAssembler()
     return PipelineOrchestrator(
         page_source=DocumentPageSource(text_layer=text_layer, script=script),
         image_processor=_default_image_processor(),
@@ -177,7 +178,7 @@ def create_tesseract_pipeline(
         ),
         router=_TesseractRouter(TesseractEngine(language)),
         reconciler=ConfidenceWeightedReconciler(),
-        post_corrector=SuggestOnlyCorrector(lexicons=lexicons_by_script()),
+        post_corrector=SuggestOnlyCorrector(lexicons=lexicons),
         exporter=exporter or MarkdownExporter(),
         assembler=assembler,
         max_workers=workers if workers > 1 else None,
@@ -323,7 +324,8 @@ def create_ensemble_pipeline(
             by_script[script_key] = (*by_script[script_key], retrying_calamari)
 
     router = ScriptRouter(by_script=by_script, default=default)
-    assembler = DocumentAssembler() if assemble_structure else IdentityAssembler()
+    lexicons = lexicons_by_script()
+    assembler = DocumentAssembler(lexicons) if assemble_structure else IdentityAssembler()
     return PipelineOrchestrator(
         page_source=DocumentPageSource(text_layer=text_layer, script=script),
         image_processor=_default_image_processor(),
@@ -337,7 +339,7 @@ def create_ensemble_pipeline(
         # adds A4's word-level merge as a suggestion. It chooses nothing
         # differently; it only offers the merge for review.
         reconciler=AlignedReconciler(ScriptAwareReconciler()),
-        post_corrector=SuggestOnlyCorrector(lexicons=lexicons_by_script()),
+        post_corrector=SuggestOnlyCorrector(lexicons=lexicons),
         exporter=exporter or MarkdownExporter(),
         assembler=assembler,
         event_bus=event_bus,

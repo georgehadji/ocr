@@ -16,7 +16,7 @@ book is a scan whose producer stamped a running head and folio onto every page
 as real text. A presence test cannot tell that from a born-digital page, and
 getting it wrong costs eight times more accuracy than the feature can win.
 
-So two gates, both failing safe — a rejected page is rasterised and recognised
+So three gates, all failing safe — a rejected page is rasterised and recognised
 exactly as before, and the feature can only ever forgo a speedup:
 
 ``G1`` the page embeds **no raster image**. A page carrying one is a scan or a
@@ -32,10 +32,20 @@ not overlap and are not close: its 62 scanned pages top out at ``txt_cov``
 0.010, and its 5 born-digital pages run 0.433–0.552. The threshold sits in a
 42x gap, not on a judgement call. That the same document contains both is why
 the gate is per page rather than per document.
+
+``G3`` the characters are the ones printed. A font without a usable character map
+gives replacement or private-use characters, and an old Greek font gives accented
+Latin letters. The page looks right and the boxes are right, so only the characters
+show it. For a Greek ``script`` the layer is refused when ``UNUSABLE_SHARE_MAX`` of
+it has no meaning, or when most letters are accented Latin. Below that, recognizing
+the page would cost more characters than it saves, so the page is used and its
+unusable characters become a page warning. Plain Latin letters are no reason to refuse: nearly
+all such pages are bibliographies or foreign-language text, and their text is exact.
 """
 
 from __future__ import annotations
 
+import logging
 import unicodedata
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Sequence
@@ -48,7 +58,9 @@ from omniocr.domain.models import (
     ModelRef,
     OCRBlock,
     OCRLine,
+    PageWarning,
     Script,
+    WarningKind,
     page_scoped_id,
 )
 
@@ -64,6 +76,17 @@ ENGINE_NAME = "pdf_text_layer"
 # worst real body page (0.433). Costs one page in the target book — a sparse
 # title page at 0.063 — which is then recognised, the safe direction.
 TEXT_COVERAGE_MIN = 0.10
+
+# G3. Just below the error rate of recognition, 0.028 CER (docs/ENGINE_ACCURACY.md).
+UNUSABLE_SHARE_MAX = 0.02
+
+# G3. Greek in an old encoding is nearly all accented Latin letters; real languages
+# stay far below half.
+ACCENTED_LATIN_MAX = 0.50
+
+_NOT_GREEK = frozenset({Script.MIXED, Script.UNKNOWN})
+
+_LOG = logging.getLogger(__name__)
 
 # PDF user space is 1/72 inch, fixed by the spec. Duplicated from ingest rather
 # than imported to keep the dependency one-way: ingest calls this module.
@@ -193,6 +216,46 @@ def _coverage(words: Sequence[Word], page_area: float) -> float:
     return covered / page_area
 
 
+def _unusable_characters(texts: Sequence[str]) -> int:
+    """How many characters of these words have no meaning.
+
+    A private-use character that stands alone is a list bullet from a symbol font,
+    unless the page holds nothing else.
+    """
+    bullets = any(char.isalnum() for text in texts for char in text)
+    return sum(
+        char == "\ufffd"
+        or (unicodedata.category(char) == "Co" and not (bullets and len(text) == 1))
+        for text in texts
+        for char in text
+    )
+
+
+def _has_usable_characters(words: Sequence[Word], page_number: int) -> bool:
+    """G3, with the reason for a refusal in the log."""
+    texts = [unicodedata.normalize("NFC", word[4]) for word in words]
+    broken = _unusable_characters(texts)
+    letters = [char for text in texts for char in text if char.isalpha()]
+    accented = sum("\u0080" <= char <= "\u024f" for char in letters)
+    if broken and broken >= UNUSABLE_SHARE_MAX * (broken + len(letters)):
+        problem = f"{broken} characters have no Unicode meaning, next to {len(letters)} letters"
+    elif accented > ACCENTED_LATIN_MAX * len(letters):
+        problem = f"{accented} of {len(letters)} letters are accented Latin, not Greek"
+    else:
+        return True
+    _LOG.info("page %d: text layer not used, page recognized: %s", page_number, problem)
+    return False
+
+
+def text_layer_warnings(lines: Sequence[OCRLine]) -> tuple[PageWarning, ...]:
+    """What a person should know about the lines taken from a page's text layer."""
+    broken = _unusable_characters([block.text for line in lines for block in line.blocks])
+    if not broken:
+        return ()
+    message = f"characters without a meaning in the PDF's own text: {broken}"
+    return (PageWarning(WarningKind.UNUSABLE_CHARACTERS, message),)
+
+
 def extract_text_layer(
     page: "fitz.Page", dpi: int, script: Script = Script.UNKNOWN
 ) -> tuple[OCRLine, ...]:
@@ -230,6 +293,8 @@ def extract_text_layer(
     # needs no adjustment of its own.
     rect = page.rect
     if _coverage(words, abs(rect.width * rect.height)) < TEXT_COVERAGE_MIN:
+        return ()
+    if script not in _NOT_GREEK and not _has_usable_characters(words, page.number + 1):
         return ()
 
     scale = dpi / _PDF_POINTS_PER_INCH
@@ -282,4 +347,11 @@ def _union(blocks: Sequence[OCRBlock]) -> BBox:
     return BBox(x=left, y=top, w=max(1, right - left), h=max(1, bottom - top))
 
 
-__all__ = ["ENGINE_NAME", "TEXT_COVERAGE_MIN", "extract_text_layer"]
+__all__ = [
+    "ACCENTED_LATIN_MAX",
+    "ENGINE_NAME",
+    "TEXT_COVERAGE_MIN",
+    "UNUSABLE_SHARE_MAX",
+    "extract_text_layer",
+    "text_layer_warnings",
+]

@@ -256,12 +256,14 @@ def test_words_outside_every_line_and_a_failed_engine_are_shown() -> None:
                 WarningKind.UNPLACED_TEXT, "outside", "<b>σχόλιον</b>", BBox(400, 20, 9, 9)
             ),
             PageWarning(WarningKind.ENGINE_FAILED, "kraken: down"),
+            PageWarning(WarningKind.UNUSABLE_CHARACTERS, "3 characters have no meaning"),
         ),
     )
 
     assert not app.exception
     assert [element.value for element in app.text] == ["near line 1: <b>σχόλιον</b>"]
     assert any("kraken: down" in element.value for element in app.warning)
+    assert any("3 characters have no meaning" in element.value for element in app.warning)
     assert any("on 1 pages: 1" in element.value for element in app.sidebar.caption)
 
 

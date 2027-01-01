@@ -510,6 +510,7 @@ class PipelineOrchestrator:
             height=getattr(raw_page, "height", 1),
             lines=tuple(lines),
             suggestions=tuple(suggestions),
+            warnings=tuple(getattr(raw_page, "warnings", ())),
         )
 
     def _process_page(
