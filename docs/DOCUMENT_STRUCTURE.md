@@ -1,5 +1,8 @@
 # Document structure recovery
 
+> **Note (2027-01-01).** This is the design behind `application/structure/`, which now exists. "Today", line numbers
+> and the defects in §1 describe the code before it. §5 describes the current rules for running heads.
+
 Four defects observed in the Πολυχρονιάδης/Δεδούσης output — 850 unjoined
 hyphenated line-ends (29% of lines), one paragraph per OCR line, running heads
 and page numbers as body text, and a single `Normal` style — are **one missing
@@ -108,9 +111,10 @@ bottom-*K* lines of every page, lowercase them, then **replace every digit run
 and Roman numeral with a sentinel `@`**. That single normalisation is the whole
 trick: a page number differs on every page and would never match, but `@`
 collapses the varying part and lets the surrounding running head match its
-neighbours. Fuzzy-match each candidate against the same slot on adjacent pages
-with a ±4-character length tolerance to absorb OCR noise; classify as a running
-head at a match score ≥ 0.9.
+neighbours. Fuzzy-match the outermost line of text at each edge with the one at the
+same edge of the pages up to two before and after, in the same type size and with a
+±4-character length tolerance to absorb OCR noise. Two lines match at a score ≥ 0.9;
+the rules below say when a match makes a running head.
 
 **What counts (since 2027-01-01).** Two neighbouring pages that share a line are not enough: a speaker's name or a
 refrain does that too. Each edge of a page gives at most one head and one folio:

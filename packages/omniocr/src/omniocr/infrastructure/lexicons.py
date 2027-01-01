@@ -1,8 +1,9 @@
-"""Bundled lexicons for Byzantine and Pontian Greek.
+"""Bundled lexicons: short Byzantine and Pontian lists, and three bulk word lists.
 
-These are **suggest-only** vocabularies. They are intentionally scoped to
-dialect-specific words so a generic corrector cannot "fix" legitimate
-historical or regional forms into standard Greek.
+All are **suggest-only** vocabularies. The bulk lists (``ancient``, ``modern``,
+``wiktionary``) cover general Greek. The short lists hold dialect-specific words
+and are asked first, so a generic corrector cannot "fix" legitimate historical
+or regional forms into standard Greek.
 
 Byzantine Greek (printed): liturgical, theological, and administrative
 terms with characteristically Byzantine orthography.

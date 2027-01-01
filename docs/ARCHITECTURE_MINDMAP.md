@@ -1,5 +1,9 @@
 # ARCHITECTURE MINDMAP — OmniOCR
 
+> **Note (2027-01-01).** The line numbers, counts and "VERIFIED" marks are from an older version of the code. Path 3
+> and the two entries about `train_kraken.py` describe the old script: training now runs through
+> `application/training_orchestrator.py`, and a model is promoted only after it beat its parent on the test split.
+
 ## 1. SYSTEM IDENTITY
 
 - **Primary Language:** Python 3.12.10 [VERIFIED — `python --version`]

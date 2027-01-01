@@ -1,3 +1,6 @@
+> Note (2027-01-01): this is a record of the code on the audit date. Since then, job stores (L-01, L-02) were removed,
+> and SearchablePdfExporter keeps the source PDF on purpose (M-02), so that it can export more than once.
+
 ╔══════════════════════════════════════════════════════════════════╗
 ║ CODE REVIEW & PERFORMANCE AUDIT — OmniOCR Core Library          ║
 ║ Audit date: 2026-07-27 · Python 3.12 · 36 files · 3,244 lines   ║

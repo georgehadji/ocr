@@ -113,7 +113,7 @@ So it only helps for a genuinely duplicated page inside one run — rare.
 
 **What would actually pay: a persistent cache.** Same key
 (`sha256(page.content)` + org + custom model id), SQLite-backed, following the
-pattern already established by `SQLiteJobStore` and `SqliteCorrectionStore`.
+pattern already established by `SqliteCorrectionStore`.
 That makes a resumed or repeated run free rather than full price, which is the
 case that actually recurs (a 400-page book that crashes at page 380).
 
