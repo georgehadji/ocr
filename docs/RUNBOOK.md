@@ -50,7 +50,6 @@ API: http://localhost:8000/docs
 | `OMNIOCR_PROOFREAD_MODELS` | — | CLI and desktop review UI. The two models of `omniocr run --proofread`: `A,B`, or `A,A` for one model reading twice. Setting it sends nothing; the flag does. The review UI shows the stored answers of these models, and leaves out its cloud page reader |
 | `OMNIOCR_APP_NAME` | `"omniocr"` | App identifier for logs |
 | `OMNIOCR_MAX_WORKERS` | `1` | Pages a server or cloud worker recognizes at once (1 = one after another). The CLI uses `--workers` instead |
-| `OMNIOCR_CACHE_TTL` | — | Cache TTL in seconds for CachingEngine (unset = no TTL) |
 | `OMNIOCR_REDIS_URL` | `redis://localhost:6379/0` | Redis URL for the Cloud broker |
 
 ## Performance Tuning

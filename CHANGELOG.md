@@ -8,6 +8,11 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ## [Unreleased]
 
+### Fixed — settings that never reached the containers
+
+- Both `docker-compose.yml` files pass on `OMNIOCR_MAX_UPLOAD_BYTES`. It was documented but ignored in a container.
+- The runbook no longer lists `OMNIOCR_CACHE_TTL`, which nothing reads.
+
 ### Fixed — suggestions on the wrong word, and notes missing from reviewed files
 
 - A suggestion no longer moves to another copy of its word. With two proposals for a word that stands in a line twice,
