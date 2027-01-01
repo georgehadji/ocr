@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Sequence
 
 from omniocr.domain.models import Script
+from omniocr.infrastructure.atomic_write import write_atomic
 from omniocr.infrastructure.model_registry import FileModelRegistry
 from omniocr.infrastructure.models import sha256_file
 
@@ -23,6 +24,10 @@ from omniocr.infrastructure.models import sha256_file
 MODELS_DIR = Path("models")
 MANIFEST_FILENAME = "manifest.json"
 MANIFEST_PATH = MODELS_DIR / MANIFEST_FILENAME
+
+
+class ManifestError(ValueError):
+    """The manifest cannot be read, or does not say which of several models to use."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,12 +62,12 @@ class ModelManifest:
         self._load()
 
     def _load(self) -> None:
-        """Load entries from the manifest file."""
+        """Load the entries. A missing file is an empty manifest; an unreadable one is an error."""
         if not self._path.is_file():
             return
         try:
             data = json.loads(self._path.read_text(encoding="utf-8"))
-            for item in data.get("models", []):
+            for item in data["models"]:
                 entry = ManifestEntry(
                     engine=item["engine"],
                     name=item["name"],
@@ -74,8 +79,11 @@ class ModelManifest:
                     default=bool(item.get("default", False)),
                 )
                 self._entries[entry.name] = entry
-        except (json.JSONDecodeError, KeyError, ValueError):
-            pass
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise ManifestError(
+                f"cannot read the model manifest {self._path} ({type(exc).__name__}: {exc}). "
+                "Restore it, for example with `git checkout`"
+            ) from exc
 
     def default_for(self, engine: str) -> ManifestEntry | None:
         """Return the model to use for ``engine`` when the caller names none.
@@ -112,7 +120,6 @@ class ModelManifest:
 
     def _save(self) -> None:
         """Persist entries to the manifest file."""
-        self._path.parent.mkdir(parents=True, exist_ok=True)
         data = {
             "models": [
                 {
@@ -128,13 +135,10 @@ class ModelManifest:
                 for e in self._entries.values()
             ]
         }
-        self._path.write_text(
-            json.dumps(data, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        write_atomic(self._path, json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8"))
 
 
-__all__ = ["ManifestEntry", "ModelManifest"]
+__all__ = ["ManifestEntry", "ManifestError", "ModelManifest"]
 
 
 _LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/"
@@ -157,6 +161,17 @@ def is_lfs_pointer(path: Path) -> bool:
 PROMOTED_DIR = MODELS_DIR / "promoted"
 
 
+def kraken_promotions(models_dir: Path = MODELS_DIR) -> FileModelRegistry:
+    """The promoted models, judged against the default that recognition would use without them."""
+    preferred = ModelManifest(models_dir / MANIFEST_FILENAME).default_for("kraken")
+    if preferred is not None:
+        default_hash = preferred.sha256
+    else:
+        candidates = list(models_dir.glob("*.mlmodel"))
+        default_hash = sha256_file(candidates[0]) if len(candidates) == 1 else ""
+    return FileModelRegistry(models_dir / "promoted", default_hash)
+
+
 def resolve_kraken_model(
     explicit: str | None = None,
     models_dir: Path = MODELS_DIR,
@@ -165,8 +180,12 @@ def resolve_kraken_model(
     """Choose the Kraken model: explicit, else a promoted one for ``script``, else the manifest default.
 
     A promoted model is one training measured to beat its parent on held-out
-    pages (``FileModelRegistry``); it is announced on stderr, and ``--model``
-    always overrides it.
+    pages (``FileModelRegistry``), and it counts only while the manifest default
+    is the model that its line of parents starts from. It is announced on stderr,
+    and ``--model`` always overrides it.
+
+    Without a default file to use, the only model there is will do, and stderr
+    says so. Among several nothing here can tell the best one: ``ManifestError``.
 
     Selection used to be ``sorted(glob("*.mlmodel"))[0]`` — alphabetical, so
     the choice was decided by a filename. That is not a detail. Measured on
@@ -181,8 +200,11 @@ def resolve_kraken_model(
     """
     if explicit is not None:
         return explicit
+    candidates = sorted(models_dir.glob("*.mlmodel"))
+    manifest_path = models_dir / MANIFEST_FILENAME
+    preferred = ModelManifest(manifest_path).default_for("kraken")
     if script is not None:
-        promoted = FileModelRegistry(models_dir / "promoted").promoted_for_script(script)
+        promoted = kraken_promotions(models_dir).promoted_for_script(script)
         if promoted is not None and promoted.model_ref.engine == "kraken":
             print(
                 f"using promoted model {promoted.checkpoint.name} for {script.value} "
@@ -191,19 +213,21 @@ def resolve_kraken_model(
                 file=sys.stderr,
             )
             return str(promoted.checkpoint)
-    candidates = sorted(models_dir.glob("*.mlmodel"))
     if not candidates:
         raise FileNotFoundError(
             f"no Kraken model found in {models_dir}/ — pass --model or see models/README.md"
         )
-    preferred = ModelManifest(models_dir / MANIFEST_FILENAME).default_for("kraken")
-    if preferred is not None:
+    if preferred is None:
+        problem = f"{manifest_path} declares no default Kraken model"
+    else:
         chosen = models_dir / preferred.name
         if chosen.is_file():
             return str(chosen)
-        print(
-            f"manifest default {preferred.name} is missing from {models_dir}/ — "
-            f"falling back to {candidates[0].name}",
-            file=sys.stderr,
+        problem = f"manifest default {preferred.name} is missing from {models_dir}/"
+    if len(candidates) > 1:
+        raise ManifestError(
+            f"{problem}, and there are several others: {', '.join(c.name for c in candidates)}. "
+            "Restore the default, or name a model with --model or OMNIOCR_KRAKEN_MODEL_PATH"
         )
+    print(f"{problem}: using the only model there, {candidates[0].name}", file=sys.stderr)
     return str(candidates[0])

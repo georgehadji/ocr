@@ -31,7 +31,7 @@ from omniocr.infrastructure.corrections_store import (
     default_corrections_path,
 )
 from omniocr.infrastructure.ingest import RENDER_DPI, ImagePage, image_page
-from omniocr.infrastructure.model_manifest import resolve_kraken_model
+from omniocr.infrastructure.model_manifest import ManifestError, resolve_kraken_model
 from omniocr.infrastructure.models import sha256_file
 from omniocr.infrastructure.review import page_image
 
@@ -293,7 +293,7 @@ def _run(args: argparse.Namespace) -> int:
     if args.base_model is None:
         try:
             args.base_model = Path(resolve_kraken_model(script=Script(args.script)))
-        except FileNotFoundError as exc:
+        except (FileNotFoundError, ManifestError) as exc:
             return _emit(args, TrainExit.ENVIRONMENT, "error", str(exc))
     if not args.base_model.is_file():
         return _emit(

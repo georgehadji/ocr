@@ -8,6 +8,22 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ## [Unreleased]
 
+### Changed — the Kraken model is never chosen by filename
+
+- A `models/manifest.json` that cannot be read is an error that names the file. Before, it counted as an empty one. The
+  CLI and `scripts/train_kraken.py` end with exit code 3, the review UI shows the error, and the server and cloud
+  workers log it and fail the job.
+- When the manifest names no default, or the default's file is missing, the only other model is used, with a note on
+  stderr. With several models it is an error that lists them. Before, the first filename won. The default itself is
+  chosen as before.
+- A promoted model is used only while the promotions it continues from started at the current default, because it was
+  measured against that model and no other. `promoted.json` has a new key for this, `parent_hash`. Promotions stored
+  without it are still used.
+- A damaged record in `promoted.json` is skipped and the others are used.
+- `omniocr doctor` reports a manifest it cannot read, a default it cannot find among several models, and damaged
+  promotion records as problems. It lists promotions of unknown parent, and promotions that are not used, as notes, in
+  `--json` under `model_notes`.
+
 ### Fixed — training that mixed books, and runs that could not succeed
 
 - A correction now records which document it is from. Page numbers and line ids repeat in every book, so a line of one

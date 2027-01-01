@@ -142,6 +142,7 @@ def test_training_runs_end_to_end_and_promotes_a_candidate_that_beats_its_parent
 
     assert result.is_ok() and result.value.promoted is not None
     assert result.value.promoted.checkpoint == tmp_path / "candidate.mlmodel"
+    assert result.value.promoted.parent_hash == "p" * 64
     # Both the candidate and the parent were built from their own weights.
     assert calls == [tmp_path / "parent.mlmodel", tmp_path / "candidate.mlmodel"]
 

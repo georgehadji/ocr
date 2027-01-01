@@ -21,6 +21,7 @@ from omniocr.domain.errors import ExportError
 from omniocr.domain.models import DocumentStructure, TenantContext
 from omniocr.domain.result import Err, Ok
 from omniocr.infrastructure.config import Settings
+from omniocr.infrastructure.model_manifest import ManifestError
 
 CONTEXT = TenantContext("tenant-a", "worker", "server")
 
@@ -195,3 +196,16 @@ def test_the_edition_defaults_are_same_origin_and_localhost() -> None:
     assert settings.api_keys == (), "no keys configured means no access"
     assert settings.job_timeout_s == 6 * 3600
     assert settings.result_ttl_s == 7 * 24 * 3600
+
+
+@pytest.mark.parametrize("edition", ["server", "cloud"])
+def test_a_damaged_manifest_stops_the_worker_with_an_error_that_names_it(
+    edition: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "models").mkdir()
+    (tmp_path / "models" / "manifest.json").write_text("{ cut of", encoding="utf-8")
+    (tmp_path / "models" / "only.mlmodel").write_bytes(b"x")
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(ManifestError, match="manifest.json"):
+        _edition_pipeline(edition, Settings())

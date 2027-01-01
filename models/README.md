@@ -82,6 +82,11 @@ The `.mlmodel` files are stored in Git LFS. After cloning, run `git lfs pull` (o
 2. Compute its SHA-256 digest: `python -c "from omniocr.infrastructure.models import sha256_file; print(sha256_file('models/your-model.mlmodel'))"`
 3. Add an entry to `manifest.json` with engine, name, source, licence, sha256.
 
+One entry for Kraken has `"default": true`. Without it, or when its file is missing, OmniOCR uses
+the only other model and says so on stderr. Among several it stops with an error that lists them,
+because the filename does not say which one reads best. It also stops when `manifest.json` cannot
+be read.
+
 ## Promoted models
 
 `scripts/train_kraken.py` promotes a fine-tuned model only if it beat its parent on the held-out
@@ -90,3 +95,9 @@ not committed. `omniocr run` uses the newest promotion for its `--script` when `
 given, and prints which one on stderr. To go back to the manifest default, pass `--model` with that
 model's path, or delete `models/promoted/`. `scripts/train_kraken.py` starts from the same model
 when `--base-model` is omitted, so each fine-tune continues from the last promotion.
+
+A promotion is used only while it, or the promotions it continues from, started from the current
+manifest default: it was measured against that model and no other. After the default changes, or
+when `--base-model` named another model, the promotion stays on disk and is not used. Pass
+`--model` to use it anyway. Promotions stored before their parent was recorded are still used.
+`omniocr doctor` lists these, the ones that are not used, and damaged records.

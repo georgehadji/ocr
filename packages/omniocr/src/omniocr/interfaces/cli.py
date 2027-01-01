@@ -35,6 +35,8 @@ from omniocr.infrastructure.config import DEFAULT_TESSERACT_LANGUAGE
 from omniocr.infrastructure.model_manifest import (
     MANIFEST_PATH,
     MODELS_DIR,
+    ManifestError,
+    kraken_promotions,
     resolve_kraken_model,
 )
 from omniocr.domain.models import (
@@ -515,10 +517,25 @@ def _settings_problems() -> list[str]:
         return [str(exc)]
 
 
+def _model_findings() -> tuple[list[str], list[str]]:
+    """What is wrong with the choice of Kraken model, and what to know about it."""
+    problems: list[str] = []
+    notes: list[str] = []
+    try:
+        problems, notes = kraken_promotions(_MODELS_DIR).findings()
+        resolve_kraken_model(None, _MODELS_DIR)
+    except FileNotFoundError:  # no model at all: _environment_problems says so
+        pass
+    except ManifestError as exc:
+        problems.append(str(exc))
+    return problems, notes
+
+
 def _cmd_doctor(args: argparse.Namespace) -> int:
     env = _environment()
-    problems = [*_environment_problems(env), *_settings_problems()]
-    payload = {"ok": not problems, "problems": problems, **env}
+    model_problems, model_notes = _model_findings()
+    problems = [*_environment_problems(env), *model_problems, *_settings_problems()]
+    payload = {"ok": not problems, "problems": problems, "model_notes": model_notes, **env}
 
     if args.json:
         _emit_json(payload)
@@ -528,6 +545,8 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         print(f"  langs   : {', '.join(tess['languages']) or '-'}")
         print(f"kraken    : {'yes' if env['kraken']['installed'] else 'NO'}")
         print(f"  models  : {len(env['kraken']['models'])} in {_MODELS_DIR}/")
+        for note in model_notes:
+            print(f"  note    : {note}")
         stack = env.get("torch_stack", {"installed": False})
         if stack["installed"]:
             state = "ok" if stack.get("coherent") else "BROKEN"

@@ -102,12 +102,16 @@ class PromotedModel:
     router needs the fine-tuned weights, not just the engine family name. It was
     previously dropped here, so a promoted model routed to the *un*-fine-tuned
     engine and every training run was a no-op downstream.
+
+    ``parent_hash`` is the model it was measured against, because a promotion says
+    nothing about any other one. Empty when the promotion was stored without it.
     """
 
     model_ref: ModelRef
     report: EvaluationReport
     improvement_pct: float
     checkpoint: Path
+    parent_hash: str = ""
 
     def __post_init__(self) -> None:
         if not str(self.checkpoint):

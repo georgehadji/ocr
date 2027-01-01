@@ -17,7 +17,7 @@ from omniocr.infrastructure.mlflow_registry import (
     InMemoryModelRegistry,
     MlflowModelRegistry,
 )
-from omniocr.infrastructure.model_manifest import ManifestEntry, ModelManifest
+from omniocr.infrastructure.model_manifest import ManifestEntry, ManifestError, ModelManifest
 from omniocr.ports.lexicon import SetLexicon
 from omniocr.infrastructure.models import sha256_file, verify_model_hash
 from omniocr.infrastructure.preprocess import (
@@ -46,6 +46,7 @@ __all__ = [
     "ManifestEntry",
     "MarkdownExporter",
     "MlflowModelRegistry",
+    "ManifestError",
     "ModelManifest",
     "normalize_nfc",
     "PageXmlExporter",

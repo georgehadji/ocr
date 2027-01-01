@@ -520,3 +520,16 @@ def test_a_document_that_is_not_there_is_an_error(
     store = _stored(tmp_path, ("book", 1))
 
     assert _train(monkeypatch, tmp_path, "--document", str(tmp_path / "no.pdf"), *store)[0] == 3
+
+
+def test_a_damaged_manifest_exits_three(monkeypatch, tmp_path, capsys) -> None:
+    from omniocr.infrastructure.model_manifest import ManifestError
+
+    def resolve(script: Script | None = None) -> str:
+        raise ManifestError("cannot read the model manifest")
+
+    code: list[int] = []
+    _run_main(monkeypatch, tmp_path, resolve, code=code)
+
+    assert code == [3]
+    assert "cannot read the model manifest" in capsys.readouterr().err
