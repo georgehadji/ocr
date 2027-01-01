@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 
@@ -45,6 +46,7 @@ def _correction(
         bbox=BBox(0, 0, 100, 20),
         script=Script.BYZANTINE,
         accepted=accepted,
+        document_id="book",
     )
 
 
@@ -52,7 +54,7 @@ class TestAssembleTrainingSamples:
     def test_basic_assembly(self, tmp_path: Path) -> None:
         corrections = [_correction()]
         cropper = _FakeCropper()
-        page_images = {1: b"page-image-data"}
+        page_images = {("book", 1): b"page-image-data"}
         result = assemble_training_samples(corrections, cropper, page_images, tmp_path)
         assert isinstance(result, Ok)
         samples = result.value
@@ -66,14 +68,18 @@ class TestAssembleTrainingSamples:
             _correction(line_id="l1", text="accepted"),
             _correction(line_id="l2", text="rejected", accepted=False),
         ]
-        result = assemble_training_samples(corrections, _FakeCropper(), {1: b"img"}, tmp_path)
+        result = assemble_training_samples(
+            corrections, _FakeCropper(), {("book", 1): b"img"}, tmp_path
+        )
         assert isinstance(result, Ok)
         assert len(result.value) == 1
         assert result.value[0].text == "accepted"
 
     def test_skips_empty_text(self, tmp_path: Path) -> None:
         corrections = [_correction(text="   ")]
-        result = assemble_training_samples(corrections, _FakeCropper(), {1: b"img"}, tmp_path)
+        result = assemble_training_samples(
+            corrections, _FakeCropper(), {("book", 1): b"img"}, tmp_path
+        )
         assert isinstance(result, Ok)
         assert len(result.value) == 0
 
@@ -84,7 +90,9 @@ class TestAssembleTrainingSamples:
 
     def test_cropper_failure_propagates(self, tmp_path: Path) -> None:
         corrections = [_correction()]
-        result = assemble_training_samples(corrections, _FailingCropper(), {1: b"img"}, tmp_path)
+        result = assemble_training_samples(
+            corrections, _FailingCropper(), {("book", 1): b"img"}, tmp_path
+        )
         assert isinstance(result, Err)
         assert "crop failed" in str(result.error)
 
@@ -94,7 +102,7 @@ class TestAssembleTrainingSamples:
         ]
         spec = SampleSpecification(allowed_scripts=(Script.ANCIENT,))
         result = assemble_training_samples(
-            corrections, _FakeCropper(), {1: b"img"}, tmp_path, spec=spec
+            corrections, _FakeCropper(), {("book", 1): b"img"}, tmp_path, spec=spec
         )
         assert isinstance(result, Ok)
         assert len(result.value) == 0
@@ -102,9 +110,29 @@ class TestAssembleTrainingSamples:
     def test_d9_line_level_crops(self, tmp_path: Path) -> None:
         """D9 fix: training samples reference line crops, never page images."""
         corrections = [_correction(line_id="l1")]
-        result = assemble_training_samples(corrections, _FakeCropper(), {1: b"img"}, tmp_path)
+        result = assemble_training_samples(
+            corrections, _FakeCropper(), {("book", 1): b"img"}, tmp_path
+        )
         assert isinstance(result, Ok)
         sample = result.value[0]
         # Image is a line crop, not a page
         assert sample.image_path.name.startswith("line-")
         assert "page" not in sample.image_path.name.lower()
+
+
+def test_the_same_line_id_in_two_books_gives_two_crops_from_two_pages(tmp_path: Path) -> None:
+    class _Whole:
+        def crop(self, page_image: bytes, bbox: BBox) -> Result[bytes, TrainingError]:
+            return Ok(page_image)
+
+    one = _correction(text="one")
+    two = replace(_correction(text="two"), document_id="other")
+
+    result = assemble_training_samples(
+        [one, two], _Whole(), {("book", 1): b"page one", ("other", 1): b"page two"}, tmp_path
+    )
+
+    assert [(s.text, s.image_path.read_bytes()) for s in result.value] == [
+        ("one", b"page one"),
+        ("two", b"page two"),
+    ]

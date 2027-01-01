@@ -21,10 +21,13 @@ accuracy regression, not a baseline to rubber-stamp.
 from __future__ import annotations
 
 import json
-import unicodedata
 from pathlib import Path
 
-from omniocr.application.metrics import character_error_rate, word_error_rate
+from omniocr.application.metrics import (
+    character_error_rate,
+    normalize_for_scoring,
+    word_error_rate,
+)
 from omniocr.domain.models import TenantContext
 from omniocr.domain.result import Err
 from omniocr.infrastructure.tesseract import TesseractEngine
@@ -59,16 +62,6 @@ def language_for(fixture_id: str) -> str:
     return SCRIPT_LANGUAGES.get(fixture_id.split("-")[0], "grc")
 
 
-def normalize(text: str) -> str:
-    """NFC-normalize and collapse whitespace for comparison.
-
-    Whitespace is collapsed because the engine emits word boxes that we
-    join with single spaces; line breaks in the ground truth are a layout
-    concern, measured separately, not a recognition error.
-    """
-    return unicodedata.normalize("NFC", " ".join(text.split()))
-
-
 def preprocess(fixture_id: str) -> _FixturePage:
     """Apply the same preprocessing the desktop pipeline applies.
 
@@ -91,12 +84,12 @@ def preprocess(fixture_id: str) -> _FixturePage:
 
 
 def measure(fixture_id: str) -> dict[str, float]:
-    reference = normalize(load_fixture_ground_truth(fixture_id))
+    reference = normalize_for_scoring(load_fixture_ground_truth(fixture_id))
     engine = TesseractEngine(language=language_for(fixture_id))
     result = engine.extract(preprocess(fixture_id), _CONTEXT)
     if isinstance(result, Err):
         raise RuntimeError(f"{fixture_id}: engine failed: {result.error}")
-    hypothesis = normalize(" ".join(block.text for block in result.value))
+    hypothesis = normalize_for_scoring(" ".join(block.text for block in result.value))
     return {
         "cer": round(character_error_rate(reference, hypothesis), 4),
         "wer": round(word_error_rate(reference, hypothesis), 4),

@@ -10,7 +10,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Sequence as SeqType
 
-from omniocr.application.metrics import character_error_rate, word_error_rate
+from omniocr.application.metrics import (
+    character_error_rate,
+    normalize_for_scoring,
+    word_error_rate,
+)
 from omniocr.domain.corpus import CorpusPage, SplitName
 from omniocr.domain.errors import TrainingError
 from omniocr.domain.models import Script, TenantContext
@@ -82,7 +86,9 @@ def evaluate(
 
         hypothesis = " ".join(block.text for block in result.value)
 
-        script_texts.setdefault(page.script, []).append((gt_text, hypothesis))
+        script_texts.setdefault(page.script, []).append(
+            (normalize_for_scoring(gt_text), normalize_for_scoring(hypothesis))
+        )
 
     per_script_cer: dict[Script, float] = {}
     per_script_wer: dict[Script, float] = {}

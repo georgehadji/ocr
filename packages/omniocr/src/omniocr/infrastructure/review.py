@@ -261,6 +261,8 @@ def review_line_to_correction(
     corrected_text: str,
     corrected_by: str,
     accepted: bool = True,
+    *,
+    document_id: str,
 ) -> Correction:
     """Create a ``Correction`` from a review line and user's final text.
 
@@ -274,6 +276,7 @@ def review_line_to_correction(
         corrected_text: The text after human review (may equal original).
         corrected_by: Identifier for the reviewer.
         accepted: Whether the correction is accepted for training.
+        document_id: The book the line is in (``models.document_id``).
 
     Returns:
         A ``Correction`` ready for persistence via ``ICorrectionStore``.
@@ -289,6 +292,7 @@ def review_line_to_correction(
         bbox=review_line.bbox,
         script=script,
         accepted=accepted,
+        document_id=document_id,
     )
 
 
@@ -297,6 +301,8 @@ def persist_reviewed_lines(
     document: ReviewDocument,
     reviewed_text: Mapping[str, str],
     corrected_by: str,
+    *,
+    document_id: str,
 ) -> Result[int, TrainingError]:
     """Append the human-reviewed lines to the corrections store.
 
@@ -314,6 +320,8 @@ def persist_reviewed_lines(
             were not touched by the reviewer and are not persisted — an
             untouched OCR line is not ground truth (CLAUDE.md rule 1).
         corrected_by: Reviewer identifier.
+        document_id: The book the lines are in (``models.document_id``). Training
+            leaves out a correction without one.
 
     Returns:
         The number of corrections appended, or the store error. The batch is
@@ -324,8 +332,8 @@ def persist_reviewed_lines(
         The store is append-only by design, so calling this twice after a
         success appends a second generation of rows rather than updating the
         first. That is the intended audit trail: a revised transcription is a
-        new ``Correction`` with a later timestamp, and consumers order by
-        ``corrected_at``.
+        new ``Correction`` with a later timestamp, and training takes the
+        newest one of each line (``latest_revisions``).
     """
     corrections = [
         review_line_to_correction(
@@ -333,6 +341,7 @@ def persist_reviewed_lines(
             page_number=page.number,
             corrected_text=reviewed_text[line.line_id],
             corrected_by=corrected_by,
+            document_id=document_id,
         )
         for page in document.pages
         for line in page.lines

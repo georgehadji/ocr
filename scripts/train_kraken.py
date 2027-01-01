@@ -3,8 +3,7 @@
 Usage::
 
     python scripts/train_kraken.py \\
-        --corrections-db ./corrections.db \\
-        --corpus tests/corpus --pages-dir ./pages \\
+        --corpus tests/corpus --document book.pdf \\
         --output-dir ./training_output \\
         --epochs 10
 
@@ -18,16 +17,23 @@ import json
 import sys
 from enum import IntEnum
 from pathlib import Path
-from typing import NoReturn
+from typing import NoReturn, Sequence
 
 from omniocr.composition import create_training_pipeline
-from omniocr.domain.errors import IngestError
-from omniocr.domain.models import ModelRef, Script
+from omniocr.application.ground_truth import PageKey
+from omniocr.domain.corrections import Correction
+from omniocr.domain.errors import CorrectionStoreError, IngestError
+from omniocr.domain.models import ModelRef, Script, document_id
 from omniocr.domain.result import Err
 from omniocr.domain.training import TrainingOutcome, TrainingReport
-from omniocr.infrastructure.ingest import ImagePage, image_page
+from omniocr.infrastructure.corrections_store import (
+    SqliteCorrectionStore,
+    default_corrections_path,
+)
+from omniocr.infrastructure.ingest import RENDER_DPI, ImagePage, image_page
 from omniocr.infrastructure.model_manifest import resolve_kraken_model
 from omniocr.infrastructure.models import sha256_file
+from omniocr.infrastructure.review import page_image
 
 
 class _Parser(argparse.ArgumentParser):
@@ -53,9 +59,10 @@ def _parse_args() -> argparse.Namespace:
     parser.json_mode = probe.parse_known_args(sys.argv[1:])[0].json
     parser.add_argument(
         "--corrections-db",
-        default="corrections.db",
+        default=default_corrections_path(),
         type=Path,
-        help="Path to the SQLite corrections store",
+        help="Path to the SQLite corrections store (default: %(default)s, where the review UI "
+        "commits corrections)",
     )
     parser.add_argument(
         "--base-model",
@@ -76,12 +83,19 @@ def _parse_args() -> argparse.Namespace:
         type=Path,
         help="Evaluation corpus root holding a test/ split of page images + .txt ground truth",
     )
-    parser.add_argument(
-        "--pages-dir",
-        required=True,
+    pages = parser.add_mutually_exclusive_group(required=True)
+    pages.add_argument(
+        "--document",
+        action="append",
         type=Path,
-        help="Directory of the page images the corrections refer to, named <page number>.<ext> "
-        "(1.png, 2.png, ...)",
+        help="A PDF or image that was reviewed, unchanged since; give it once for each book. "
+        "Its corrected pages are rendered from it",
+    )
+    pages.add_argument(
+        "--pages-dir",
+        type=Path,
+        help="Instead of --document, a directory of the page images, named <page number>.<ext> "
+        "(1.png, 2.png, ...). Only for a corrections store that holds one document",
     )
     parser.add_argument(
         "--min-samples",
@@ -166,6 +180,38 @@ def _load_page_images(pages_dir: Path) -> dict[int, bytes]:
     return images
 
 
+def _read_corrections(path: Path) -> Sequence[Correction]:
+    """The corrections to train on. Raises ``CorrectionStoreError`` when there is no store."""
+    if not path.is_file():  # opening it would create an empty one
+        raise CorrectionStoreError(f"Corrections store not found: {path}")
+    store = SqliteCorrectionStore(path)
+    try:
+        accepted = store.all_accepted()
+    finally:
+        store.close()
+    if isinstance(accepted, Err):
+        raise accepted.error
+    return accepted.value
+
+
+def _render_corrected_pages(
+    files: Sequence[Path], corrections: Sequence[Correction]
+) -> dict[PageKey, bytes]:
+    """The pages of ``files`` that have corrections, at the scale their boxes were measured at."""
+    images: dict[PageKey, bytes] = {}
+    for path in files:
+        content = path.read_bytes()
+        book = document_id(content)
+        for number in sorted({c.page_number for c in corrections if c.document_id == book}):
+            image = page_image(content, number, RENDER_DPI)
+            if not image:
+                raise IngestError(
+                    f"Page {number} of {path} could not be read (a PDF needs PyMuPDF)"
+                )
+            images[book, number] = image
+    return images
+
+
 class TrainExit(IntEnum):
     """Exit codes, so a caller can branch on how the run ended.
 
@@ -189,7 +235,7 @@ _BY_OUTCOME = {
     TrainingOutcome.NO_CORRECTIONS: TrainExit.NOTHING_TO_TRAIN,
     TrainingOutcome.NO_SAMPLES: TrainExit.NOTHING_TO_TRAIN,
 }
-_ERRORS = {TrainExit.FAILURE, TrainExit.ENVIRONMENT}
+_ERRORS = {TrainExit.FAILURE, TrainExit.USAGE, TrainExit.ENVIRONMENT}
 
 
 def _emit(
@@ -254,18 +300,45 @@ def _run(args: argparse.Namespace) -> int:
             args, TrainExit.ENVIRONMENT, "error", f"Base model not found: {args.base_model}"
         )
 
-    if not args.pages_dir.is_dir():
-        return _emit(
-            args, TrainExit.ENVIRONMENT, "error", f"Pages directory not found: {args.pages_dir}"
-        )
-    page_images = _load_page_images(args.pages_dir)
-    if not page_images:
-        return _emit(
-            args,
-            TrainExit.ENVIRONMENT,
-            "error",
-            f"No page images named <page number>.<ext> in {args.pages_dir}",
-        )
+    try:
+        corrections = _read_corrections(args.corrections_db)
+    except CorrectionStoreError as exc:
+        return _emit(args, TrainExit.ENVIRONMENT, "error", str(exc))
+    books = {c.document_id for c in corrections if c.document_id}
+
+    page_images: dict[PageKey, bytes]
+    if args.document:
+        try:
+            page_images = _render_corrected_pages(args.document, corrections)
+        except (OSError, IngestError) as exc:
+            return _emit(args, TrainExit.ENVIRONMENT, "error", str(exc))
+    else:
+        if not args.pages_dir.is_dir():
+            return _emit(
+                args, TrainExit.ENVIRONMENT, "error", f"Pages directory not found: {args.pages_dir}"
+            )
+        images = _load_page_images(args.pages_dir)
+        if not images:
+            return _emit(
+                args,
+                TrainExit.ENVIRONMENT,
+                "error",
+                f"No page images named <page number>.<ext> in {args.pages_dir}",
+            )
+        if len(books) > 1:
+            return _emit(
+                args,
+                TrainExit.USAGE,
+                "error",
+                f"The corrections are of {len(books)} documents, and --pages-dir does not say "
+                "which one its pages are from. Give each document with --document",
+            )
+        page_images = {(book, number): image for book in books for number, image in images.items()}
+
+    # A correction is trained on only when its book is known and given.
+    given = {book for book, _ in page_images}
+    unknown = sum(1 for c in corrections if not c.document_id)
+    others = sum(1 for c in corrections if c.document_id and c.document_id not in given)
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -304,6 +377,14 @@ def _run(args: argparse.Namespace) -> int:
         return _emit(args, TrainExit.FAILURE, "error", f"Training failed: {result.error}")
 
     message, fields = _describe(result.value)
+    if unknown:
+        message += f"\nLeft out {unknown} corrections stored without their document."
+    if others:
+        message += f"\nLeft out {others} corrections of documents that were not given."
+    fields |= {
+        "corrections_without_document": unknown,
+        "corrections_of_other_documents": others,
+    }
     code = _BY_OUTCOME[result.value.outcome] if args.strict_exit else TrainExit.PROMOTED
     return _emit(args, code, str(result.value.outcome), message, **fields)
 

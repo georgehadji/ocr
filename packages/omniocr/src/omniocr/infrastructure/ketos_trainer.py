@@ -7,6 +7,7 @@ Includes timeouts, resource caps, and structured logging.
 
 from __future__ import annotations
 
+import json
 import logging
 import shutil
 import subprocess  # nosec B404 - argv list, no shell, CLI isolation is the point
@@ -61,7 +62,8 @@ class KetosTrainer(ITrainer):
             data: What ``TrainingDataExporter`` wrote: its ``train.json``
                 (which is what ``export`` returns) or the directory holding it,
                 beside an ``images/`` folder of line crops, each next to a
-                ``.gt.txt`` file holding its transcription.
+                ``.gt.txt`` file holding its transcription. Only the lines that
+                ``train.json`` lists are used.
             parent: The base model reference to fine-tune from.
             params: Training hyperparameters (``epochs``, ``learning_rate``,
                 ``batch_size``, ``momentum``, ``run_id``).
@@ -82,9 +84,19 @@ class KetosTrainer(ITrainer):
         if not parent_path.is_file():
             return Err(TrainingError(f"parent model not found: {parent_path}"))
 
-        lines = sorted((data / "images").glob("*.png"))
+        # The manifest and not the folder, which may hold lines of an earlier run.
+        try:
+            records = json.loads(train_json.read_text(encoding="utf-8"))
+            lines = [data / record["image"] for record in records]
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            return Err(TrainingError(f"cannot read {train_json}: {exc!r}"))
         if not lines:
-            return Err(TrainingError(f"no line images under {data / 'images'}"))
+            return Err(TrainingError(f"no line images in {train_json}"))
+        missing = [line for line in lines if not line.is_file()]
+        if missing:
+            return Err(
+                TrainingError(f"{len(missing)} line images are missing, the first: {missing[0]}")
+            )
         # A path list, not one argument per line: a book's worth of lines
         # overruns the Windows command-line limit.
         path_list = data / "paths.txt"

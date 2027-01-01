@@ -234,12 +234,12 @@ class TestPersistReviewedLines:
         touched = document.pages[0].lines[0].line_id
 
         result = persist_reviewed_lines(
-            store, document, {touched: "διορθωμένο"}, corrected_by="scholar"
+            store, document, {touched: "διορθωμένο"}, corrected_by="scholar", document_id="book"
         )
 
         assert result.is_ok()
         assert result.value == 1
-        stored = list(store.all_accepted())
+        stored = list(store.all_accepted().value)
         assert len(stored) == 1
         assert stored[0].line_id == touched
         assert stored[0].corrected_text == "διορθωμένο"
@@ -252,11 +252,13 @@ class TestPersistReviewedLines:
 
         store = SqliteCorrectionStore(tmp_path / "c.db")
 
-        result = persist_reviewed_lines(store, self._document(), {}, corrected_by="scholar")
+        result = persist_reviewed_lines(
+            store, self._document(), {}, corrected_by="scholar", document_id="book"
+        )
 
         assert result.is_ok()
         assert result.value == 0
-        assert list(store.all_accepted()) == []
+        assert list(store.all_accepted().value) == []
         store.close()
 
     def test_unknown_line_ids_are_ignored(self, tmp_path) -> None:
@@ -267,7 +269,7 @@ class TestPersistReviewedLines:
         store = SqliteCorrectionStore(tmp_path / "c.db")
 
         result = persist_reviewed_lines(
-            store, self._document(), {"no-such-line": "text"}, corrected_by="s"
+            store, self._document(), {"no-such-line": "text"}, corrected_by="s", document_id="book"
         )
 
         assert result.is_ok()
@@ -282,9 +284,11 @@ class TestPersistReviewedLines:
         document = self._document()
         line = document.pages[0].lines[0]
 
-        persist_reviewed_lines(store, document, {line.line_id: "τ"}, corrected_by="s")
+        persist_reviewed_lines(
+            store, document, {line.line_id: "τ"}, corrected_by="s", document_id="book"
+        )
 
-        stored = list(store.all_accepted())[0]
+        stored = list(store.all_accepted().value)[0]
         assert stored.page_number == document.pages[0].number
         assert stored.bbox == line.bbox
         assert stored.script.value == line.script
@@ -303,10 +307,14 @@ class TestPersistReviewedLines:
         document = self._document()
         line_id = document.pages[0].lines[0].line_id
 
-        persist_reviewed_lines(store, document, {line_id: "first"}, corrected_by="s")
-        persist_reviewed_lines(store, document, {line_id: "second"}, corrected_by="s")
+        persist_reviewed_lines(
+            store, document, {line_id: "first"}, corrected_by="s", document_id="book"
+        )
+        persist_reviewed_lines(
+            store, document, {line_id: "second"}, corrected_by="s", document_id="book"
+        )
 
-        stored = list(store.all_accepted())
+        stored = list(store.for_document("book").value)
         assert len(stored) == 2
         assert [c.corrected_text for c in stored] == ["first", "second"]
         store.close()
@@ -321,18 +329,20 @@ class TestPersistReviewedLines:
         line_id = document.pages[0].lines[0].line_id
 
         store = SqliteCorrectionStore(db)
-        persist_reviewed_lines(store, document, {line_id: "μένει"}, corrected_by="s")
+        persist_reviewed_lines(
+            store, document, {line_id: "μένει"}, corrected_by="s", document_id="book"
+        )
         store.close()
 
         reopened = SqliteCorrectionStore(db)
-        stored = list(reopened.all_accepted())
+        stored = list(reopened.all_accepted().value)
         assert len(stored) == 1
         assert stored[0].corrected_text == "μένει"
         reopened.close()
 
     def test_store_error_short_circuits_and_propagates(self, tmp_path) -> None:
         from omniocr.domain.errors import CorrectionStoreError
-        from omniocr.domain.result import Err
+        from omniocr.domain.result import Err, Ok
         from omniocr.infrastructure.review import persist_reviewed_lines
 
         class _FailingStore:
@@ -343,15 +353,17 @@ class TestPersistReviewedLines:
                 return Err(CorrectionStoreError("disk full"))
 
             def for_document(self, document_id):
-                return []
+                return Ok([])
 
             def all_accepted(self):
-                return []
+                return Ok([])
 
         document = self._document()
         line_id = document.pages[0].lines[0].line_id
 
-        result = persist_reviewed_lines(_FailingStore(), document, {line_id: "x"}, corrected_by="s")
+        result = persist_reviewed_lines(
+            _FailingStore(), document, {line_id: "x"}, corrected_by="s", document_id="book"
+        )
 
         assert result.is_err()
         assert "disk full" in str(result.error)
@@ -376,18 +388,22 @@ class TestPersistReviewedLines:
         )
         raw.commit()
 
-        failed = persist_reviewed_lines(store, document, {first: "ok", second: "boom"}, "s")
+        failed = persist_reviewed_lines(
+            store, document, {first: "ok", second: "boom"}, "s", document_id="book"
+        )
 
         assert failed.is_err()
-        assert list(store.all_accepted()) == []
+        assert list(store.all_accepted().value) == []
 
         raw.execute("DROP TRIGGER boom")
         raw.commit()
         raw.close()
-        retried = persist_reviewed_lines(store, document, {first: "ok", second: "fine"}, "s")
+        retried = persist_reviewed_lines(
+            store, document, {first: "ok", second: "fine"}, "s", document_id="book"
+        )
 
         assert retried.value == 2
-        assert [c.corrected_text for c in store.all_accepted()] == ["ok", "fine"]
+        assert [c.corrected_text for c in store.all_accepted().value] == ["ok", "fine"]
         store.close()
 
 

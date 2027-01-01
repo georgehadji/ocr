@@ -356,8 +356,9 @@ def test_committing_twice_appends_the_line_once(
 
     app = _click(_click(app, commit), commit)
 
+    book = document_id(app.session_state["file_bytes"])
     with sqlite3.connect(tmp_path / ".omniocr" / "corrections.db") as conn:
-        assert conn.execute("SELECT COUNT(*) FROM corrections").fetchone() == (1,)
+        assert conn.execute("SELECT document_id FROM corrections").fetchall() == [(book,)]
     assert app.session_state["committed_lines"] == {_LINE_ID: "typed"}
     assert any("Nothing new to commit" in i.value for i in app.sidebar.info)
 
@@ -365,6 +366,23 @@ def test_committing_twice_appends_the_line_once(
     _click(app, commit)
     with sqlite3.connect(tmp_path / ".omniocr" / "corrections.db") as conn:
         assert conn.execute("SELECT COUNT(*) FROM corrections").fetchone() == (2,)
+
+
+def test_a_corrections_store_that_cannot_be_opened_is_reported(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".omniocr").mkdir()
+    (tmp_path / ".omniocr" / "corrections.db").write_bytes(b"not a database" * 100)
+    app = _app(edit_mode=False)
+    app.text_area(key=f"ta_{_LINE_ID}").set_value("typed").run()
+
+    app = _click(app, "📚 Commit corrections for training")
+
+    assert not app.exception
+    assert any("Could not commit corrections" in e.value for e in app.sidebar.error)
+    assert app.session_state["committed_lines"] == {}
 
 
 _AGREED = Suggestion(_LINE_ID, "καὶ τὸν λόγον", "καὶ τὴν λόγον", PROOFREAD_AGREED)
