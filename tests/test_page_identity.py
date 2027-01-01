@@ -159,17 +159,17 @@ def test_pdf_page_that_raises_does_not_end_the_stream(monkeypatch: pytest.Monkey
 
     real = DocumentPageSource._pdf_page
 
-    def flaky(self, pdf, number, matrix):
+    def flaky(self, pdf, number):
         if number == 2:
             raise RuntimeError("corrupt content stream")
-        return real(self, pdf, number, matrix)
+        return real(self, pdf, number)
 
     monkeypatch.setattr(DocumentPageSource, "_pdf_page", flaky)
 
     pages = list(DocumentPageSource().stream(payload))
 
     assert [p.number for p in pages] == [1, 2, 3]
-    assert isinstance(pages[1], UnreadablePage)
+    assert [isinstance(p, UnreadablePage) for p in pages] == [False, True, False]
     assert "corrupt content stream" in pages[1].error
 
 

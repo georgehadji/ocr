@@ -41,7 +41,7 @@ from omniocr.domain.models import (
 )
 from omniocr.domain.proofreading import ProofreadReport
 from omniocr.domain.result import Result
-from omniocr.infrastructure.ingest import ImagePage, image_page
+from omniocr.infrastructure.ingest import ImagePage, image_page, is_pdf, page_dpi
 from omniocr.ports.interfaces import ICorrectionStore
 
 # Suggestions from a vision model. Each is accepted by a person who looks at the
@@ -496,6 +496,9 @@ class LineAnchor:
     text: str
     bbox: BBox
     repeated: bool  # the page had this OCR text on more than one line
+    # The page the box was measured on; None in files from before it was saved. A photo
+    # that is now turned upright has other boxes, so an old one says nothing about it.
+    page_size: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -550,8 +553,13 @@ def _read_anchor(value: object) -> LineAnchor | None:
         return None
     if len(box) != 4 or not all(isinstance(edge, int) for edge in box):
         return None
+    repeated = value.get("repeated") is not False
+    size: tuple[int, int] | None = None
+    match value.get("page_size"):
+        case [int(width), int(height)]:
+            size = (width, height)
     try:
-        return LineAnchor(page, text, BBox(*box), repeated=value.get("repeated") is not False)
+        return LineAnchor(page, text, BBox(*box), repeated, size)
     except ValueError:
         return None
 
@@ -563,6 +571,7 @@ def _anchor_record(anchor: LineAnchor) -> dict[str, object]:
         "text": anchor.text,
         "box": [box.x, box.y, box.w, box.h],
         "repeated": anchor.repeated,
+        "page_size": list(anchor.page_size) if anchor.page_size is not None else None,
     }
 
 
@@ -610,7 +619,11 @@ def line_anchors(document: ReviewDocument, line_ids: Container[str]) -> dict[str
         for line in page.lines:
             if line.line_id in line_ids:
                 anchors[line.line_id] = LineAnchor(
-                    page.number, line.text, line.bbox, repeated=count[line.text] > 1
+                    page.number,
+                    line.text,
+                    line.bbox,
+                    repeated=count[line.text] > 1,
+                    page_size=(page.width, page.height),
                 )
     return anchors
 
@@ -626,14 +639,17 @@ def _same_place(first: BBox, second: BBox) -> bool:
     return wide > 0 and high > 0.5 * min(first.h, second.h)
 
 
-def _find_line(saved: SavedLine, lines: Sequence[ReviewLine]) -> ReviewLine | None:
-    """The one line of its page that ``saved`` belongs to, or None when that is not certain."""
+def _find_line(saved: SavedLine, page: ReviewPage | None) -> ReviewLine | None:
+    """The one line of ``page`` that ``saved`` belongs to, or None when that is not certain."""
     anchor = saved.anchor
-    if anchor is None:
+    if anchor is None or page is None:
         return None
-    found = [line for line in lines if line.text == anchor.text]
+    found = [line for line in page.lines if line.text == anchor.text]
     if anchor.repeated or len(found) > 1:
-        # The text does not tell these lines apart; only the place on the page does.
+        # The text does not tell these lines apart; only the place on the page does,
+        # and only when it was measured on the same picture of the page.
+        if anchor.page_size != (page.width, page.height):
+            return None
         found = [line for line in found if _same_place(line.bbox, anchor.bbox)]
     if len(found) > 1:
         found = [line for line in found if line.line_id == saved.line_id]
@@ -657,11 +673,11 @@ def match_session(saved: SessionData, document: ReviewDocument) -> SessionData:
         )
         for line_id in {**saved.ground_truth_lines, **saved.edited_lines, **saved.committed_lines}
     ]
-    lines = {page.number: page.lines for page in document.pages}
+    pages = {page.number: page for page in document.pages}
     placed: dict[str, SavedLine] = {}
     unmatched: list[SavedLine] = []
     for entry in (*entries, *saved.unmatched):
-        line = _find_line(entry, lines.get(entry.page or 0, ()))
+        line = _find_line(entry, pages.get(entry.page or 0))
         if line is None or line.line_id in placed:
             unmatched.append(entry)
         else:
@@ -724,20 +740,21 @@ def page_image(document: bytes, number: int, dpi: int = 150) -> bytes:
     pages here. There is none when the document or the page cannot be read, or
     PyMuPDF is missing for a PDF; the pane then shows its "no page image" notice.
     """
-    if document[:4] == b"%PDF":
+    if is_pdf(document):
         try:
             import fitz
 
             with fitz.open(stream=document, filetype="pdf") as pdf:
-                image: bytes = pdf[number - 1].get_pixmap(dpi=dpi).tobytes("png")
+                page = pdf[number - 1]
+                image: bytes = page.get_pixmap(dpi=page_dpi(page, dpi)).tobytes("png")
                 return image
         except Exception:
             return b""
     try:
-        page = image_page(document, number)
+        frame = image_page(document, number)
     except IngestError:
         return b""
-    return page.content if isinstance(page, ImagePage) else b""
+    return frame.content if isinstance(frame, ImagePage) else b""
 
 
 __all__ = [

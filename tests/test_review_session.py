@@ -22,15 +22,17 @@ from omniocr.infrastructure.review import (
 from omniocr.infrastructure.session_store import SessionStore
 
 
-def _document(*lines: tuple[str, str, int], page: int = 1) -> ReviewDocument:
+def _document(
+    *lines: tuple[str, str, int], page: int = 1, size: tuple[int, int] = (600, 800)
+) -> ReviewDocument:
     """One page of ``(line id, OCR text, y)`` lines, each 30 pixels high."""
     return ReviewDocument(
         pages=(
             ReviewPage(
                 number=page,
-                width=600,
-                height=800,
-                source=DocumentPage(page, 600, 800),
+                width=size[0],
+                height=size[1],
+                source=DocumentPage(page, *size),
                 lines=tuple(
                     ReviewLine(line_id, text, 90.0, BBox(10, y, 300, 30), "polytonic", "main", i)
                     for i, (line_id, text, y) in enumerate(lines)
@@ -217,3 +219,36 @@ def test_a_failed_save_is_reported_and_keeps_the_earlier_session(
     assert isinstance(store.save("abc", "book.pdf", SessionData({"l0": "second"})), Err)
     assert store.load("abc") == Ok(session)
     assert len(list(tmp_path.iterdir())) == 1  # no partial file is left
+
+
+def test_boxes_of_another_picture_of_the_page_do_not_place_a_repeated_line() -> None:
+    """A photo that was read sideways is read upright now, and its boxes are new.
+
+    The old box lies on a line with the same text, but not for certain the same line.
+    """
+    sideways = _document(("l0", "στίχος", 0), ("l1", "στίχος", 50), ("l2", "μόνη", 100))
+    upright = _document(
+        ("l0", "στίχος", 0), ("l1", "στίχος", 50), ("l2", "μόνη", 400), size=(800, 600)
+    )
+    saved = _saved(sideways, l1="Στίχος!", l2="Μόνη!")
+    assert match_session(saved, sideways).ground_truth_lines == {"l1": "Στίχος!", "l2": "Μόνη!"}
+
+    restored = match_session(saved, upright)
+
+    assert restored.ground_truth_lines == {"l2": "Μόνη!"}, "its text alone names this line"
+    assert [line.text for line in restored.unmatched] == ["Στίχος!"]
+    # Nothing is lost when the session is saved and opened again.
+    again = read_session(json.loads(json.dumps(session_record(restored))))
+    assert match_session(again, sideways).ground_truth_lines == saved.ground_truth_lines
+
+
+def test_a_session_without_page_sizes_keeps_repeated_lines_for_the_reviewer() -> None:
+    document = _document(("l0", "στίχος", 0), ("l1", "στίχος", 50), ("l2", "μόνη", 100))
+    record = json.loads(json.dumps(session_record(_saved(document, l1="Στίχος!", l2="Μόνη!"))))
+    for anchor in record["lines"].values():
+        del anchor["page_size"]
+
+    restored = match_session(read_session(record), document)
+
+    assert restored.ground_truth_lines == {"l2": "Μόνη!"}
+    assert [line.text for line in restored.unmatched] == ["Στίχος!"]
