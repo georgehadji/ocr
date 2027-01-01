@@ -142,3 +142,8 @@ def test_settings_accept_valid_max_upload_bytes() -> None:
     """Innocence test: valid integer values parse correctly."""
     s = Settings.from_env({"OMNIOCR_MAX_UPLOAD_BYTES": "65536"})
     assert s.max_upload_bytes == 65536
+
+
+@pytest.mark.parametrize("value", ["", "  "])
+def test_an_empty_unlimited_ocr_url_is_not_set(value: str) -> None:
+    assert Settings.from_env({"OMNIOCR_UNLIMITED_OCR_URL": value}).unlimited_ocr_url is None

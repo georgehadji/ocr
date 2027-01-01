@@ -300,6 +300,8 @@ def test_a_page_the_engines_read_nothing_on_carries_an_unverified_reading(
     page = _run(texts, texts, _Reader(KRAKEN))
     assert page.unverified_text == KRAKEN  # `_run` checks the export leaves it out
     assert page.suggestions == ()
-    assert _run(texts, texts, _Reader(EngineError("down"))).unverified_text == ""
+    failed = _run(texts, texts, _Reader(EngineError("the answer was cut off")))
+    assert failed.unverified_text == ""
+    assert "the answer was cut off" in [w.message for w in failed.warnings]
     [review_page] = build_review_document(DocumentStructure((page,))).pages
     assert review_page.unverified_text == KRAKEN

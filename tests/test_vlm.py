@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from omniocr.domain.models import TenantContext
+from omniocr.domain.models import BBox, TenantContext
 from omniocr.domain.result import Err
 from omniocr.infrastructure.ingest import ImagePage
 from omniocr.infrastructure.vlm import VLMEngine
@@ -104,18 +104,6 @@ def test_vlm_parse_response_skips_malformed_lines() -> None:
     assert blocks[0].text == "valid"
 
 
-def test_vlm_repr_masks_api_key() -> None:
-    """repr(VLMEngine) shows truncated API key, never the full secret."""
-    engine = VLMEngine(api_key="sk-or-v1-abcdef123456")
-    representation = repr(engine)
-    assert "sk-or-v1-abcdef123456" not in representation
-    assert "sk-or-v1...3456" in representation
-
-    short_key = VLMEngine(api_key="short")
-    assert "short" not in repr(short_key)
-    assert "***" in repr(short_key)
-
-
 class TestDownscaling:
     """Image downscaling — the dominant cost lever for the VLM.
 
@@ -209,3 +197,29 @@ class TestCoordinateRoundTrip:
         assert blocks[0].bbox.y == 20
         assert blocks[0].bbox.right == 110
         assert blocks[0].bbox.bottom == 60
+
+
+def test_the_key_is_not_in_the_repr_even_in_part() -> None:
+    shown = repr(VLMEngine(api_key="abcdefgh-middle-wxyz"))
+    assert "abcdefgh" not in shown
+    assert "wxyz" not in shown
+
+
+def test_an_answer_cut_off_at_the_token_limit_is_an_error(monkeypatch) -> None:
+    engine = VLMEngine(api_key="test-key")
+    data = _api_response("10,10,210,30|Line one\n10,40,200,60|Line tw")
+    data["choices"][0]["finish_reason"] = "length"
+    monkeypatch.setattr(engine, "_call_api", lambda image: data)
+
+    result = engine.extract(ImagePage(1, b"page", 400, 100), TenantContext("o", "u", "d"))
+
+    assert isinstance(result, Err)
+    assert "cut off at 8192 tokens" in str(result.error)
+
+
+def test_a_box_that_starts_off_the_page_keeps_its_text() -> None:
+    data = _api_response("-5,-3,210,30|Line one\n10,40,200,60|Line two")
+    blocks = VLMEngine(api_key="test-key")._parse_response(data, 400, 100)
+
+    assert [block.text for block in blocks] == ["Line one", "Line two"]
+    assert blocks[0].bbox == BBox(x=0, y=0, w=210, h=30)
