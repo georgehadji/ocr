@@ -316,10 +316,17 @@ def _ink(pixels: "np.ndarray") -> int:
     return int((pixels < 128).sum())
 
 
+@pytest.mark.parametrize("dirty", [False, True], ids=["clean", "dirty"])
 @pytest.mark.parametrize("path", _CORPUS, ids=lambda path: path.stem)
-def test_despeckle_is_unchanged_on_pages_at_300_dpi(path: Path) -> None:
+def test_despeckle_is_unchanged_on_pages_at_300_dpi(path: Path, dirty: bool) -> None:
     cv2 = pytest.importorskip("cv2")
     gray = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+    if dirty:  # specks of 1 to 4 pixels across, several for each letter
+        rng = np.random.default_rng(0)
+        for _ in range(gray.size // 250):
+            y, x = (int(rng.integers(0, side - 4)) for side in gray.shape)
+            size = int(rng.integers(1, 5))
+            gray[y : y + size, x : x + size] = 0
     binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)[1]
     _, labels, stats, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
     small = stats[:, cv2.CC_STAT_AREA] < 6
@@ -327,7 +334,9 @@ def test_despeckle_is_unchanged_on_pages_at_300_dpi(path: Path) -> None:
     expected = gray.copy()
     expected[small[labels]] = 255
 
-    result = DespeckleProcessor().process(_pages(path.read_bytes())[0], _CONTEXT)
+    result = DespeckleProcessor().process(
+        _pages(cv2.imencode(".png", gray)[1].tobytes())[0], _CONTEXT
+    )
 
     assert isinstance(result, Ok)
     assert np.array_equal(np.asarray(Image.open(io.BytesIO(result.value.content))), expected)

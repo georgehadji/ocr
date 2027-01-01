@@ -256,8 +256,8 @@ class DespeckleProcessor:
     lowered with the height of the page's letters. It is never raised.
     """
 
-    # The smallest median height, in pixels, of the components on the fixture pages
-    # at 300 DPI (15 to 19). At 150 DPI they measure 8 to 10, at 100 DPI 6 to 7.
+    # The smallest letter height, in pixels, on the fixture pages at 300 DPI (15 to 20,
+    # measured as below). At 150 DPI they measure 8 to 10, at 100 DPI 7.
     _LETTER_HEIGHT = 15
 
     def __init__(self, min_area: int = 6) -> None:
@@ -278,9 +278,14 @@ class DespeckleProcessor:
             count, labels, stats, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
 
             areas = stats[:, cv2.CC_STAT_AREA]
-            # Specks are left out, or a dirty page would measure as a small one.
-            heights = stats[1:, cv2.CC_STAT_HEIGHT][areas[1:] >= self._min_area]
-            scale = min(1.0, np.median(heights) / self._LETTER_HEIGHT) if heights.size else 1.0
+            # The height at which half of the ink is reached. A plain median would take a
+            # dirty page for a small one: its specks can outnumber the letters.
+            shapes = stats[1:][stats[1:, cv2.CC_STAT_HEIGHT].argsort()]
+            scale = 1.0
+            if len(shapes):
+                ink = shapes[:, cv2.CC_STAT_AREA].cumsum()
+                letter = shapes[np.searchsorted(ink, ink[-1] / 2), cv2.CC_STAT_HEIGHT]
+                scale = min(1.0, letter / self._LETTER_HEIGHT)
             small = areas < self._min_area * scale**2
             small[0] = False  # label 0 is the background
             cleaned = image.copy()
