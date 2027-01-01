@@ -218,7 +218,7 @@ retried. See [docs/ENGINE_ACCURACY.md](docs/ENGINE_ACCURACY.md).
 |---|---|
 | stdout | With `--json`, exactly one JSON document — safe to pipe to `jq`. |
 | stderr | All progress and diagnostics, in every mode. |
-| warnings | `warnings` in the JSON, and stderr: words read outside every line (`unplaced_text`, not in the output), an engine that failed beside another (`engine_failed`), and characters without a meaning in the PDF's own text (`unusable_characters`), and characters that ALTO, PAGE and DOCX files cannot hold (`replaced_characters`). They do not change the exit code. |
+| warnings | `warnings` in the JSON, and stderr: words read outside every line (`unplaced_text`, not in the output), an engine that failed beside another (`engine_failed`), characters without a meaning in the PDF's own text (`unusable_characters`), and characters that ALTO, PAGE and DOCX files cannot hold (`replaced_characters`). They do not change the exit code. |
 | running heads | The output leaves out running heads and page numbers. `running_heads` in the JSON, and stderr, list each one with its page: check them, because a line that repeats need not be a head. `--keep-running-heads` keeps them. |
 | exit `0` | Ran with no page failures. **Not a claim of accuracy** — OCR always has an error rate. |
 | exit `1` | Pipeline or export failed. Partial output may exist; check `failures`. |
