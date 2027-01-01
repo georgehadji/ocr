@@ -50,7 +50,6 @@ API: http://localhost:8000/docs
 | `OMNIOCR_PROOFREAD_MODELS` | — | CLI and desktop review UI. The two models of `omniocr run --proofread`: `A,B`, or `A,A` for one model reading twice. Setting it sends nothing; the flag does. The review UI shows the stored answers of these models, and leaves out its cloud page reader |
 | `OMNIOCR_APP_NAME` | `"omniocr"` | App identifier for logs |
 | `OMNIOCR_MAX_WORKERS` | `1` | Pages a server or cloud worker recognizes at once (1 = one after another). The CLI uses `--workers` instead |
-| `OMNIOCR_CACHE_TTL` | — | Cache TTL in seconds for CachingEngine (unset = no TTL) |
 | `OMNIOCR_JOB_TIMEOUT_S` | `21600` (6 h) | Server and cloud. Longest run of one job. No new page starts in its last minute (last 10% of a limit under 10 minutes), and the job fails with "the job reached its time limit" |
 | `OMNIOCR_RESULT_TTL_S` | `604800` (7 days) | Server and cloud. How long a result is kept. Expired files are deleted when the next job starts |
 | `OMNIOCR_UPLOAD_TTL_S` | `604800` (7 days) | Server and cloud. When an upload that a killed worker left is deleted, also as the next job starts. Keep it above the longest time a job waits in the queue: a job whose upload is gone fails |
