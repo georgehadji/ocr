@@ -446,6 +446,16 @@ def test_the_files_leave_out_a_folio_and_say_so() -> None:
 
     assert not app.exception
     assert any("Left out of the files: 1 running" in c.value for c in app.sidebar.caption)
+    assert "page 1: — 7 —" in [t.value for t in app.sidebar.text]
+
+
+def test_an_accepted_line_is_never_left_out_of_the_files() -> None:
+    app = _app(edit_mode=False, text="— 7 —")
+    app.session_state["ground_truth_lines"] = {_LINE_ID: "— 7 —"}
+    app.run()
+
+    assert not app.exception
+    assert not any("Left out of the files" in c.value for c in app.sidebar.caption)
 
 
 # ---------- Suggestions on a word that stands in the line twice ----------

@@ -204,8 +204,9 @@ class JobStatus:
     ``reason`` says why a job is ``FAILED`` (or why a ``DONE`` job has no result)
     in words that are safe to show a client. ``pages_failed`` on a ``DONE`` job
     tells a partial result from a complete one; ``pages_warned`` counts pages that
-    were read but need a look (``PageWarning``). All four are optional: a queue that
-    knows only the state still returns a valid status.
+    were read but need a look (``PageWarning``), and ``running_heads_dropped`` the
+    lines left out of the result. All five are optional: a queue that knows only the
+    state still returns a valid status.
     """
 
     state: JobState
@@ -213,6 +214,7 @@ class JobStatus:
     pages_total: int | None = None
     pages_failed: int | None = None
     pages_warned: int | None = None
+    running_heads_dropped: int | None = None
 
 
 class IJobQueue(Protocol):

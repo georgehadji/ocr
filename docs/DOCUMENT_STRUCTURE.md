@@ -111,9 +111,21 @@ neighbours. Fuzzy-match each candidate against the same slot on adjacent pages
 with a ±4-character length tolerance to absorb OCR noise; classify as a running
 head at a match score ≥ 0.9.
 
+**What counts (since 2027-01-01).** Two neighbouring pages that share a line are not enough: a speaker's name or a
+refrain does that too. Each edge of a page gives at most one head and one folio:
+
+- **Folio:** a number between dashes, or a bare number that goes up by one with each page on at least three nearby
+  pages. Table values do not. Near such folios, a number that lost one dash (`—15`) is a folio even if misread.
+- **Head:** the outermost line of text, when it comes back within two pages and does so on at least three pages. Two
+  are enough when the facing pages have their own repeated head.
+
+A name that opens three pages in a row of a play without heads still looks like a head. Poems or sections numbered
+one per page ("1", "2", "3" at the top of pages in a row) go up with the pages, so their numbers still look like page
+numbers. So the CLI and the review UI list every line that they left out, and the review UI never leaves out a line that a person accepted or edited.
+
 **Left out of the exported file (since 2026-12-28).** `without_running_heads` runs just before export in the
 CLI, the server and cloud worker, and the review UI, in every format. Recognition and review still hold every
-line, the CLI and the review UI say how many lines were left out, and `--keep-running-heads` exports them. The
+line, the CLI and the review UI list the lines that were left out, and `--keep-running-heads` exports them. The
 paragraph below describes the marking step, which is unchanged.
 
 **Mark, do not delete.** Set `region_type = RegionType.RUNNING_HEAD` and let

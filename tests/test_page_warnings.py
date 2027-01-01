@@ -169,7 +169,7 @@ def test_the_review_names_the_line_each_word_is_nearest_to() -> None:
 def test_warnings_survive_leaving_out_running_heads() -> None:
     page = _page(_Engine("tesseract", _word("σχόλιον", 450, 52)))
 
-    (kept,) = without_running_heads(DocumentStructure((page,))).pages
+    (kept,) = without_running_heads(DocumentStructure((page,)))[0].pages
 
     assert kept.warnings == page.warnings
     assert build_review_document(DocumentStructure((kept,))).pages[0].source.warnings
@@ -182,4 +182,23 @@ def test_a_job_counts_the_pages_with_warnings_apart_from_the_failed_ones(tmp_pat
 
     done = run_job(upload, tmp_path / "out.md", pipeline, _CONTEXT)
 
-    assert done == {"pages_total": 1, "pages_failed": 0, "pages_warned": 1}
+    assert done == {
+        "pages_total": 1,
+        "pages_failed": 0,
+        "pages_warned": 1,
+        "running_heads_dropped": 0,
+    }
+
+
+@pytest.mark.parametrize(("drop", "exported", "count"), [(True, "", 1), (False, "— 7 —", 0)])
+def test_a_job_counts_the_heads_it_leaves_out(
+    tmp_path: Path, drop: bool, exported: str, count: int
+) -> None:
+    upload, out = tmp_path / "in.png", tmp_path / "out.md"
+    upload.write_bytes(b"page")
+    pipeline = _pipeline(_Engine("tesseract", _word("— 7 —", 10, 5)))
+
+    done = run_job(upload, out, pipeline, _CONTEXT, drop_running_heads=drop)
+
+    assert done["running_heads_dropped"] == count
+    assert out.read_text(encoding="utf-8").strip() == exported

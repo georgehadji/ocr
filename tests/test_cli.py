@@ -512,6 +512,7 @@ def test_running_heads_and_folios_are_left_out_unless_kept(
     assert [line.id for line in stub.exported_document.pages[0].lines] == exported
     report = json.loads(capsys.readouterr().out)
     assert report["running_heads_dropped"] == dropped
+    assert report["running_heads"] == [{"page": 1, "text": "— 7 —"}][:dropped]
     assert report["lines"] == 2  # what was recognized, not what was exported
 
 

@@ -78,19 +78,20 @@ def failure_reason(exc_text: str | None) -> str:
 
 
 def done_status(value: object) -> JobStatus:
-    """A finished job's status, with the page counts from its worker's return value.
+    """A finished job's status, with the counts from its worker's return value.
 
-    A result from before ``pages_warned`` keeps its other two counts.
+    A result from an older worker keeps the counts that it has.
     """
     if isinstance(value, dict):
         total, failed = value.get("pages_total"), value.get("pages_failed")
-        warned = value.get("pages_warned")
+        warned, heads = value.get("pages_warned"), value.get("running_heads_dropped")
         if isinstance(total, int) and isinstance(failed, int):
             return JobStatus(
                 JobState.DONE,
                 pages_total=total,
                 pages_failed=failed,
                 pages_warned=warned if isinstance(warned, int) else None,
+                running_heads_dropped=heads if isinstance(heads, int) else None,
             )
     return JobStatus(JobState.DONE)
 
@@ -172,6 +173,7 @@ def run_job(
     context: TenantContext,
     metrics: WorkerMetrics | None = None,
     job_timeout_s: int | None = None,
+    drop_running_heads: bool = True,
 ) -> dict[str, int]:
     """Recognize ``upload``, write the export to ``out`` atomically, delete the upload.
 
@@ -181,6 +183,8 @@ def run_job(
     counts, which the queue keeps as the job's result: a run where some pages
     failed is ``done`` and the counts are how a client tells it from a full one.
     ``job_timeout_s`` is the queue's limit; a job about to reach it fails.
+    Nobody reviews this export, so the result says how many lines
+    ``drop_running_heads`` left out of it.
     """
     started = perf_counter()
     outcome = JobState.FAILED.value
@@ -206,7 +210,10 @@ def run_job(
             _LOG.warning("every page failed in %s; first: %s", upload.name, first.message)
             where = f" during {first.stage}" if first.stage else ""
             raise JobFailed(f"every page failed ({len(pages)}); first: {first.error_type}{where}")
-        exported = pipeline.export(without_running_heads(result.value), context)
+        document, left_out = (
+            without_running_heads(result.value) if drop_running_heads else (result.value, ())
+        )
+        exported = pipeline.export(document, context)
         if isinstance(exported, Err):
             _LOG.warning("job failed exporting %s: %s", upload.name, exported.error)
             raise JobFailed(f"export failed ({type(exported.error).__name__})")
@@ -216,6 +223,7 @@ def run_job(
             "pages_total": len(pages),
             "pages_failed": sum(1 for page in pages if page.failures),
             "pages_warned": sum(1 for page in pages if page.warnings),
+            "running_heads_dropped": len(left_out),
         }
     finally:
         upload.unlink(missing_ok=True)

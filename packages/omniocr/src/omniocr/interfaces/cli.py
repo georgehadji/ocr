@@ -776,13 +776,12 @@ def _cmd_run(args: argparse.Namespace) -> int:
         print(f"structure assembly failed: {assembled.error}", file=sys.stderr)
         return EXIT_FAILURE
     document = assembled.value
-    dropped = 0
+    dropped: list[dict[str, str | int]] = []
     if not args.keep_running_heads:
         from omniocr.application.structure.running_heads import without_running_heads
 
-        recognized = sum(len(page.lines) for page in document.pages)
-        document = without_running_heads(document)
-        dropped = recognized - sum(len(page.lines) for page in document.pages)
+        document, left_out = without_running_heads(document)
+        dropped = [{"page": entry.page, "text": entry.line.text} for entry in left_out]
     exported = orchestrator.export(document, context)
     if isinstance(exported, Err):
         print(f"export failed: {exported.error}", file=sys.stderr)
@@ -820,7 +819,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 "pages": len(pages),
                 "lines": line_count,
                 "suggestions": suggestion_count,
-                "running_heads_dropped": dropped,
+                "running_heads_dropped": len(dropped),
+                "running_heads": dropped,
                 "failures": real_failures,
                 "empty_pages": empty_pages,
                 "warnings": warnings,
@@ -842,9 +842,12 @@ def _cmd_run(args: argparse.Namespace) -> int:
             )
     if dropped and not args.json:
         print(
-            f"left out {dropped} running heads and page numbers (--keep-running-heads keeps them)",
+            f"left out {len(dropped)} running heads and page numbers "
+            "(--keep-running-heads keeps them):",
             file=sys.stderr,
         )
+        for entry in dropped:
+            print(f"  page {entry['page']}: {entry['text']}", file=sys.stderr)
     if empty_pages and not args.json:
         print(f"{len(empty_pages)} pages had no text: {empty_pages}", file=sys.stderr)
 

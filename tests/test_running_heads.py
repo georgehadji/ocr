@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import pytest
 
 from omniocr.application.structure.assembler import DocumentAssembler
 from omniocr.application.structure.running_heads import (
     detect,
     normalize_candidate,
+    page_number,
     without_running_heads,
 )
 from omniocr.domain.models import (
@@ -228,7 +230,7 @@ def test_without_running_heads_keeps_only_body() -> None:
     )
     assert isinstance(doc, Ok)
 
-    reading_copy = without_running_heads(doc.value)
+    reading_copy, _ = without_running_heads(doc.value)
 
     for page in reading_copy.pages:
         assert [line.id for line in page.lines] == [f"p{page.number}-body"]
@@ -337,7 +339,7 @@ def test_heads_go_from_a_document_no_assembler_marked() -> None:
     """The default export has no paragraphs and no marks, only lines."""
     doc = _book([(VERSO if n % 2 == 0 else RECTO, f"— {n} —") for n in range(6, 10)])
 
-    exported = without_running_heads(doc)
+    exported, _ = without_running_heads(doc)
 
     for page in exported.pages:
         assert [line.id for line in page.lines] == [f"p{page.number}-body"]
@@ -345,6 +347,118 @@ def test_heads_go_from_a_document_no_assembler_marked() -> None:
 
 def test_a_single_page_loses_its_folio_but_keeps_its_head() -> None:
     """Nothing on one page shows that its first line repeats: it may be a title."""
-    exported = without_running_heads(_book([(RECTO, "— 7 —")]))
+    exported, _ = without_running_heads(_book([(RECTO, "— 7 —")]))
 
     assert [line.id for line in exported.pages[0].lines] == ["p1-head", "p1-body"]
+
+
+def _dropped(pages: list[list[str]], keep: frozenset[tuple[int, str]] = frozenset()) -> list[str]:
+    """What an export of these pages, given as lines from top to bottom, leaves out."""
+    document = DocumentStructure(
+        tuple(
+            _scanned_page(
+                number,
+                [(str(i), text, BBox(300, 200 + 60 * i, 900, 40)) for i, text in enumerate(lines)],
+            )
+            for number, lines in enumerate(pages, start=1)
+        )
+    )
+    exported, dropped = without_running_heads(document, keep)
+    left = [(page.number, line.id) for page in exported.pages for line in page.lines]
+    gone = [(entry.page, entry.line.id) for entry in dropped]
+    everything = [(page.number, line.id) for page in document.pages for line in page.lines]
+    assert sorted(left + gone) == everything, "a line that is not exported must be listed"
+    return [entry.line.text for entry in dropped]
+
+
+def _verses(number: int) -> list[str]:
+    return [f"{_BODIES[number % len(_BODIES)]} {ordinal}" for ordinal in _ORDINALS]
+
+
+def test_a_speaker_name_that_opens_two_pages_stays() -> None:
+    assert _dropped([["ΟΙΔΙΠΟΥΣ", *_verses(1)], ["ΟΙΔΙΠΟΥΣ", *_verses(2)], _verses(3)]) == []
+
+
+def test_a_speaker_name_under_a_head_stays() -> None:
+    """The name repeats as often as the head, but an edge has only one head."""
+    pages = [[VERSO, "ΟΙΔΙΠΟΥΣ", *_verses(n)] for n in range(4)]
+
+    assert _dropped(pages) == [VERSO] * 4
+
+
+def test_a_refrain_that_closes_two_pages_stays() -> None:
+    refrain = "Κύριε ἐλέησον, Κύριε ἐλέησον"
+
+    assert _dropped([[*_verses(1), refrain], [*_verses(2), refrain], _verses(3)]) == []
+
+
+def test_numbers_at_the_edge_of_a_table_stay() -> None:
+    """Any two bare numbers used to match each other."""
+    assert _dropped([[*_verses(n), value] for n, value in enumerate(["12", "7", "35", "7"])]) == []
+    assert _dropped([["1", *_verses(n)] for n in range(4)]) == []
+
+
+def test_a_bare_folio_goes_up_with_the_pages() -> None:
+    pages = [[*_verses(n), str(40 + n)] for n in range(4)]
+    assert _dropped(pages) == ["40", "41", "42", "43"]
+    # A misread folio stays, and does not hide the others.
+    pages[1][-1] = "4l"
+    assert _dropped(pages) == ["40", "42", "43"]
+    assert _dropped(pages[2:]) == [], "two pages prove nothing"
+
+
+def test_a_folio_that_lost_a_dash_is_one_beside_other_folios() -> None:
+    """Page 43 was read as "—48": the dash and the pages around it say what it is."""
+    folios = ["—40", "—41", "42—", "—48"]
+    assert _dropped([[*_verses(n), folio] for n, folio in enumerate(folios)]) == folios
+    values = ["-15", "-7", "-3", "-9"]
+    assert _dropped([[*_verses(n), value] for n, value in enumerate(values)]) == []
+
+
+def test_a_bare_folio_may_change_edge() -> None:
+    """A chapter's first page prints its folio at the foot, the others at the top."""
+    assert _dropped([["8", *_verses(1)], [*_verses(2), "9"], ["10", *_verses(3)]]) == [
+        "8",
+        "9",
+        "10",
+    ]
+
+
+def test_a_line_on_two_alternate_pages_needs_a_head_on_the_facing_pages() -> None:
+    assert _dropped([[VERSO, *_verses(1)], _verses(2), [VERSO, *_verses(3)], _verses(4)]) == []
+    facing = [[RECTO if n % 2 else VERSO, *_verses(n)] for n in range(4)]
+    assert _dropped(facing) == [VERSO, RECTO, VERSO, RECTO]
+
+
+def test_a_line_that_a_person_checked_stays() -> None:
+    pages = [[VERSO, *_verses(n)] for n in range(4)]
+
+    assert _dropped(pages, frozenset({(2, "p2-0")})) == [VERSO] * 3
+
+
+def test_a_checked_line_keeps_its_paragraph() -> None:
+    document = DocumentAssembler().assemble(
+        _book([(VERSO, f"— {n} —") for n in range(1, 5)]), _CONTEXT
+    )
+    assert isinstance(document, Ok)
+
+    exported, _ = without_running_heads(document.value, frozenset({(1, "p1-head")}))
+
+    assert [p.text for p in exported.pages[0].paragraphs][0] == VERSO
+    assert VERSO not in [p.text for p in exported.pages[1].paragraphs]
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("12", 12),
+        ("[12]", 12),
+        ("xiv", 14),
+        ("XL.", 40),
+        ("iiii", None),
+        ("", None),
+        ("12 α", None),
+    ],
+)
+def test_page_number(text: str, value: int | None) -> None:
+    assert page_number(text) == value

@@ -18,6 +18,8 @@ x-omniocr-env: &omniocr-env
   OMNIOCR_RESULT_TTL_S: ${OMNIOCR_RESULT_TTL_S:-604800}
   # When an upload that a killed worker left is deleted (7 days). Keep it above the longest wait in the queue.
   OMNIOCR_UPLOAD_TTL_S: ${OMNIOCR_UPLOAD_TTL_S:-604800}
+  # Set to false to keep running heads and page numbers in the results.
+  OMNIOCR_DROP_RUNNING_HEADS: ${OMNIOCR_DROP_RUNNING_HEADS:-true}
   # The api and the worker write their counters here; /metrics on the api adds them up.
   PROMETHEUS_MULTIPROC_DIR: /metrics
 

@@ -8,6 +8,19 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ## [Unreleased]
 
+### Changed — fewer lines are taken for running heads, and each one is listed
+
+- A line that two neighbouring pages share, such as a speaker's name or a refrain, is no longer left out of the exported
+  file. A running head must come back on three pages, or on two when the facing pages have their own head.
+- Each edge of a page gives at most one head and one page number, so a name under a head stays.
+- A bare number counts as a page number only when it goes up with the pages. Table values stay. A number that lost one
+  dash in the scan (`—15`) is now recognized beside other page numbers.
+- A line that a person accepted or edited in the review UI is never left out.
+- The CLI lists each line that it left out on stderr and as `running_heads` in `--json`; the review UI lists them too.
+  A repeated line need not be a head, so check the list.
+- Server and cloud: `OMNIOCR_DROP_RUNNING_HEADS=false` keeps these lines in the result. The job status counts the ones
+  that were left out in `running_heads_dropped`.
+
 ### Added — warnings for text outside the lines and for a failed engine
 
 - A word that an engine read where no line was found is now reported. Before, it was dropped without a trace. The review
