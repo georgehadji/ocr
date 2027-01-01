@@ -275,6 +275,7 @@ def test_a_record_from_before_parents_were_stored_is_still_used(tmp_path: Path) 
         {"per_script_cer": {"klingon": 0.1, "polytonic": 0.1}},
         {"per_script_cer": None},
         {"sample_count": None},
+        {"sample_count": float("inf")},
         {"file": "../default.mlmodel"},
         {"parent_hash": None},
     ],

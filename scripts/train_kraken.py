@@ -25,13 +25,17 @@ from omniocr.domain.corrections import Correction
 from omniocr.domain.errors import CorrectionStoreError, IngestError
 from omniocr.domain.models import ModelRef, Script, document_id
 from omniocr.domain.result import Err
-from omniocr.domain.training import TrainingOutcome, TrainingReport
+from omniocr.domain.training import PromotedModel, TrainingOutcome, TrainingReport
 from omniocr.infrastructure.corrections_store import (
     SqliteCorrectionStore,
     default_corrections_path,
 )
 from omniocr.infrastructure.ingest import RENDER_DPI, ImagePage, image_page
-from omniocr.infrastructure.model_manifest import ManifestError, resolve_kraken_model
+from omniocr.infrastructure.model_manifest import (
+    ManifestError,
+    kraken_promotions,
+    resolve_kraken_model,
+)
 from omniocr.infrastructure.models import sha256_file
 from omniocr.infrastructure.review import page_image
 
@@ -250,18 +254,37 @@ def _emit(
     return code
 
 
+def _used_by_default(promoted: PromotedModel) -> bool:
+    """Whether recognition would now choose this model for a script it was measured on."""
+    try:
+        registry = kraken_promotions()
+    except ManifestError:
+        return False
+    chosen = (registry.promoted_for_script(script) for script in promoted.report.per_script_cer)
+    digest = promoted.model_ref.model_hash
+    return any(model is not None and model.model_ref.model_hash == digest for model in chosen)
+
+
 def _describe(report: TrainingReport) -> tuple[str, dict[str, object]]:
     """The message and the extra JSON fields for a finished run."""
     if report.promoted is not None:
         promoted = report.promoted
+        used = _used_by_default(promoted)
+        note = (
+            ""
+            if used
+            else "\nIt is registered, but recognition will not use it by default. Select it with "
+            "--model; `omniocr doctor` says why."
+        )
         return (
             f"Model promoted! Improvement: {promoted.improvement_pct:+.2f}%\n"
             f"Model hash: {promoted.model_ref.model_hash}\n"
-            f"Model path: {promoted.model_ref.model_name}",
+            f"Model path: {promoted.model_ref.model_name}{note}",
             {
                 "improvement_pct": promoted.improvement_pct,
                 "model_hash": promoted.model_ref.model_hash,
                 "model_path": promoted.model_ref.model_name,
+                "used_by_default": used,
             },
         )
     if report.refusal is not None:

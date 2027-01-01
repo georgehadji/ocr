@@ -18,7 +18,8 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
   chosen as before.
 - A promoted model is used only while the promotions it continues from started at the current default, because it was
   measured against that model and no other. `promoted.json` has a new key for this, `parent_hash`. Promotions stored
-  without it are still used.
+  without it are still used. `scripts/train_kraken.py` says when recognition will not use the model it just promoted,
+  in `--json` as `used_by_default`.
 - A damaged record in `promoted.json` is skipped and the others are used.
 - `omniocr doctor` reports a manifest it cannot read, a default it cannot find among several models, and damaged
   promotion records as problems. It lists promotions of unknown parent, and promotions that are not used, as notes, in

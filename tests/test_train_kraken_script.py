@@ -533,3 +533,46 @@ def test_a_damaged_manifest_exits_three(monkeypatch, tmp_path, capsys) -> None:
 
     assert code == [3]
     assert "cannot read the model manifest" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("over_the_default", [True, False])
+def test_a_promotion_says_whether_recognition_will_use_it(
+    monkeypatch, tmp_path, capsys, over_the_default: bool
+) -> None:
+    import json
+
+    from test_model_registry import _models, _promote
+
+    from omniocr.infrastructure.model_manifest import kraken_promotions
+    from omniocr.infrastructure.model_registry import FileModelRegistry
+    from omniocr.infrastructure.models import sha256_file
+
+    default = sha256_file(_models(tmp_path) / "default.mlmodel")
+    _promote(tmp_path, "tuned", default if over_the_default else "f" * 64)
+    stored = FileModelRegistry(tmp_path / "models" / "promoted")
+    promoted = stored.promoted_for_script(Script.POLYTONIC)
+    monkeypatch.chdir(tmp_path)
+    report = Ok(TrainingReport(TrainingOutcome.PROMOTED, promoted=promoted))
+
+    code, text, _ = _ended(monkeypatch, tmp_path, capsys, report, "--strict-exit")
+    _, out, _ = _ended(monkeypatch, tmp_path, capsys, report, "--json")
+
+    assert code == 0
+    assert ("recognition will not use it by default" in text) is not over_the_default
+    assert json.loads(out)["used_by_default"] is over_the_default
+    assert (
+        kraken_promotions().promoted_for_script(Script.POLYTONIC) is not None
+    ) is over_the_default
+
+
+def test_a_damaged_manifest_after_training_does_not_hide_the_promotion(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    (tmp_path / "models").mkdir()
+    (tmp_path / "models" / "manifest.json").write_text("{", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    code, out, _ = _ended(monkeypatch, tmp_path, capsys, Ok(_promoted_report(tmp_path)))
+
+    assert code == 0
+    assert "Model promoted!" in out and "will not use it by default" in out

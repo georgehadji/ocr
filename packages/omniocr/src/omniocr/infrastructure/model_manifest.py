@@ -162,7 +162,11 @@ PROMOTED_DIR = MODELS_DIR / "promoted"
 
 
 def kraken_promotions(models_dir: Path = MODELS_DIR) -> FileModelRegistry:
-    """The promoted models, judged against the default that recognition would use without them."""
+    """The promoted models, judged against the manifest default, or the only model without one.
+
+    The manifest default counts even while its file is missing. Another model that
+    recognition then falls back to does not take its place here.
+    """
     preferred = ModelManifest(models_dir / MANIFEST_FILENAME).default_for("kraken")
     if preferred is not None:
         default_hash = preferred.sha256

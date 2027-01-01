@@ -67,15 +67,15 @@ def parse_record(raw: object, directory: Path) -> Result[PromotedModel, Training
                 parent_hash=parent,
             )
         )
-    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+    except (KeyError, TypeError, ValueError, OverflowError, AttributeError) as exc:
         return Err(TrainingError(f"{type(exc).__name__}: {exc}"))
 
 
 class FileModelRegistry(IModelRegistry):
     """Promoted models kept as plain files under ``directory``.
 
-    ``default_hash`` is the model that recognition would use without a promotion.
-    With ``None`` the parents of a promotion are not checked.
+    ``default_hash`` is the model that a promotion's parents must lead back to.
+    With ``None`` they are not checked.
     """
 
     def __init__(self, directory: str | Path, default_hash: str | None = None) -> None:
