@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from dataclasses import replace
+from io import BytesIO
 from xml.etree import ElementTree as ET
+from zipfile import ZipFile
 
 import pytest
 
@@ -26,7 +29,8 @@ from omniocr.infrastructure.exporters import (
     PageXmlExporter,
     PlainTextExporter,
 )
-from omniocr.infrastructure.exporters import SearchablePdfExporter
+from omniocr.infrastructure.exporters import SearchablePdfExporter, xml_warnings
+from omniocr.infrastructure.review import build_review_document, reviewed_document
 
 _CONTEXT = TenantContext("o", "u", "desktop")
 
@@ -494,3 +498,167 @@ def test_paragraph_aware_exports() -> None:
     texts = [p.text for p in written.paragraphs]
     assert styles == ["Heading 1", "Normal", "Footnote Text"]
     assert texts == ["This is a heading", "This is body text.", "A footnote text."]
+
+
+_PAGE_NS = "{http://schema.primaresearch.org/PAGE/gts/pagecontent/2019-07-15}"
+_ALTO_NS = "{http://www.loc.gov/standards/alto/ns-v4#}"
+
+
+def _pages(*texts: str) -> DocumentStructure:
+    line = _document().pages[0].lines[0]
+    return DocumentStructure(
+        tuple(
+            DocumentPage(number, 600, 800, (replace(line, id=f"line-{number}", text=text),))
+            for number, text in enumerate(texts, start=1)
+        )
+    )
+
+
+@pytest.mark.parametrize("bad", ["\x02", "\ud800", "\uffff"])
+def test_a_character_that_xml_forbids_is_replaced_and_counted(bad: str) -> None:
+    docx = pytest.importorskip("docx")
+    document = _pages(f"λό{bad}γος")
+
+    alto = ET.fromstring(AltoXmlExporter().export(document, _CONTEXT).value)
+    page = ET.fromstring(PageXmlExporter().export(document, _CONTEXT).value)
+    word = docx.Document(BytesIO(DocxExporter().export(document, _CONTEXT).value))
+
+    assert [e.get("CONTENT") for e in alto.iter(f"{_ALTO_NS}String")] == ["λό\ufffdγος"]
+    assert [e.text for e in page.iter(f"{_PAGE_NS}Unicode")] == ["λό\ufffdγος"]
+    assert [p.text for p in word.paragraphs] == ["λό\ufffdγος"]
+    (warning,) = xml_warnings(document.pages[0])
+    assert warning.kind == "replaced_characters"
+    assert warning.message.endswith(": 1")
+    assert document.pages[0].lines[0].text == f"λό{bad}γος"
+
+
+def test_text_that_xml_allows_is_not_changed() -> None:
+    text = "Ἑλληνικά\t& <λόγος> \U0001d54f \ue000"
+
+    root = ET.fromstring(PageXmlExporter().export(_pages(text), _CONTEXT).value)
+
+    assert [e.text for e in root.iter(f"{_PAGE_NS}Unicode")] == [text]
+    assert xml_warnings(_pages(text).pages[0]) == ()
+
+
+def test_alto_puts_the_lines_of_a_page_in_one_block() -> None:
+    root = ET.fromstring(AltoXmlExporter().export(_pages("α", "β"), _CONTEXT).value)
+
+    spaces = list(root.iter(f"{_ALTO_NS}PrintSpace"))
+    assert [[child.tag for child in space] for space in spaces] == [[f"{_ALTO_NS}TextBlock"]] * 2
+    assert [block.get("ID") for space in spaces for block in space] == ["block-1", "block-2"]
+    assert [len(block) for space in spaces for block in space] == [1, 1]
+
+
+def _failed(number: int, message: str = "boom", kind: str = "EngineError") -> DocumentPage:
+    return DocumentPage(
+        number, 600, 800, (), failures=(PageFailure(error_type=kind, message=message),)
+    )
+
+
+def test_alto_says_in_a_comment_that_a_page_could_not_be_read() -> None:
+    document = DocumentStructure((*_document().pages, _failed(2, "a -- b ---")))
+
+    data = AltoXmlExporter().export(document, _CONTEXT).value
+
+    ET.fromstring(data)  # a comment that holds two hyphens is not XML
+    assert b"<!-- Page 2 could not be read: a - - b - - - -->" in data
+
+
+def test_page_export_of_one_page_is_one_xml_file() -> None:
+    root = ET.fromstring(PageXmlExporter().export(_pages("α"), _CONTEXT).value)
+
+    assert [child.tag for child in root] == [f"{_PAGE_NS}Page"]
+
+
+def test_page_export_of_one_failed_page_holds_the_reason_and_no_empty_page() -> None:
+    data = PageXmlExporter().export(DocumentStructure((_failed(1),)), _CONTEXT).value
+
+    assert b"<!-- Page 1 could not be read: boom -->" in data
+    assert list(ET.fromstring(data)) == []
+
+
+def test_page_export_of_several_pages_is_a_zip_with_one_file_for_each() -> None:
+    pages = _pages("α", "β").pages
+    document = DocumentStructure((replace(pages[0], number=9), replace(pages[1], number=10)))
+
+    data = PageXmlExporter().export(document, _CONTEXT).value
+
+    with ZipFile(BytesIO(data)) as archive:
+        assert archive.namelist() == ["page-0009.xml", "page-0010.xml"]
+        roots = [ET.fromstring(archive.read(name)) for name in archive.namelist()]
+    assert [[e.text for e in root.iter(f"{_PAGE_NS}Unicode")] for root in roots] == [["α"], ["β"]]
+    assert [len(root.findall(f"{_PAGE_NS}Page")) for root in roots] == [1, 1]
+    assert PageXmlExporter().export(document, _CONTEXT).value == data
+
+
+def test_page_export_gives_the_reason_for_a_failed_page_instead_of_a_page_file() -> None:
+    blank = _failed(3, "no lines", "EmptyPage")
+    document = DocumentStructure((*_document().pages, _failed(2), blank))
+
+    data = PageXmlExporter().export(document, _CONTEXT).value
+
+    with ZipFile(BytesIO(data)) as archive:
+        assert archive.namelist() == ["page-0001.xml", "page-0002-failed.txt", "page-0003.xml"]
+        assert archive.read("page-0002-failed.txt") == b"Page 2 could not be read: boom"
+        assert b"no lines" in archive.read("page-0003.xml")
+
+
+def _digital_page() -> tuple[bytes, DocumentPage]:
+    """A PDF that holds the word ``digital``, and the page read from its own text."""
+    fitz = pytest.importorskip("fitz")
+    source = fitz.open()
+    source.new_page(width=200, height=100).insert_text((10, 30), "digital")
+    data = source.tobytes()
+    source.close()
+    run = EngineRun(
+        "pdf_text_layer", ModelRef("pdf_text_layer", "embedded", "0"), "0", (), "2026-01-01"
+    )
+    line = OCRLine("line-1", "digital", Confidence(100), BBox(10, 15, 60, 20), provenance=run)
+    return data, DocumentPage(1, 200, 100, (line,))
+
+
+def _words(pdf: bytes) -> list[str]:
+    fitz = pytest.importorskip("fitz")
+    with fitz.open(stream=pdf, filetype="pdf") as document:
+        return [word[4] for page in document for word in page.get_text("words")]
+
+
+def test_searchable_pdf_holds_one_copy_of_the_text_that_the_pdf_already_had() -> None:
+    data, page = _digital_page()
+
+    result = SearchablePdfExporter(data).export(DocumentStructure((page,)), _CONTEXT)
+
+    assert _words(result.value) == ["digital"]
+
+
+def test_searchable_pdf_writes_a_line_that_the_reviewer_changed() -> None:
+    data, page = _digital_page()
+    review = build_review_document(DocumentStructure((page,)))
+    document = reviewed_document(review, lambda line: "corrected")
+
+    assert document.pages[0].lines[0].provenance is None
+    result = SearchablePdfExporter(data).export(document, _CONTEXT)
+
+    assert "corrected" in _words(result.value)
+
+
+def test_searchable_pdf_writes_a_recognized_page_of_a_pdf_with_its_own_text() -> None:
+    """A text layer that was refused is recognized, and that reading must be searchable."""
+    data, page = _digital_page()
+    run = _document().pages[0].lines[0].provenance
+    read = replace(page, lines=(replace(page.lines[0], text="recognized", provenance=run),))
+
+    result = SearchablePdfExporter(data).export(DocumentStructure((read,)), _CONTEXT)
+
+    assert "recognized" in _words(result.value)
+
+
+def test_one_searchable_pdf_exporter_can_export_twice() -> None:
+    data, page = _digital_page()
+    exporter = SearchablePdfExporter(data)
+
+    first = exporter.export(DocumentStructure((page,)), _CONTEXT)
+    second = exporter.export(DocumentStructure((page,)), _CONTEXT)
+
+    assert _words(first.value) == _words(second.value) == ["digital"]

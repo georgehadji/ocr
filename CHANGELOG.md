@@ -8,6 +8,25 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ## [Unreleased]
 
+### Changed — exporters
+
+- **The PAGE export of a document with several pages is now a ZIP archive**, because a PAGE file describes one page.
+  It holds `page-0001.xml`, `page-0002.xml` and so on, with the real page numbers. A document of one page is still one
+  XML file. A script that reads the old file must open the archive and read each `.xml` entry; each entry has the same
+  root element with one `Page`. A page that could not be read has no XML file: `page-0003-failed.txt` gives the reason.
+- `omniocr run --format page` stops with exit code 2 before the run when `--out` ends in `.xml` and the input has
+  several pages, or in `.zip` and it has one page. The message gives the name to use. Without `--out` the right
+  suffix is chosen.
+- The ALTO export puts the lines of a page in a `TextBlock`. A script that looks for `TextLine` directly below
+  `PrintSpace` must look one level deeper.
+- ALTO and PAGE files name the reason in a comment when a page could not be read.
+- A character that XML does not allow becomes U+FFFD in ALTO, PAGE and DOCX files. Before, the DOCX export failed and
+  the other two wrote a file that no XML reader opens. The CLI gives the number for each page on stderr and in `--json`
+  as the new warning type `replaced_characters`.
+- The searchable PDF no longer gets a second copy of text that the PDF already holds. Lines that a reviewer changed,
+  and pages that were recognized, are written as before.
+- One `SearchablePdfExporter` can export more than once.
+
 ### Fixed — unusable PDF text layers, and hyphens that do not break a word
 
 - For a Greek `--script`, a PDF page's own text is no longer used when its characters are unusable: at least 2% have no

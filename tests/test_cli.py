@@ -835,3 +835,74 @@ def test_a_damaged_manifest_ends_the_command_with_the_environment_code(
 
     assert cli.main(arguments[command]) == cli.EXIT_ENVIRONMENT
     assert "cannot read the model manifest" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- PAGE output
+
+
+def _run_page_export(tmp_path, monkeypatch, numbers, *arguments: str) -> int:
+    """Run ``--format page`` with the real exporter over ready-made pages."""
+    from omniocr.infrastructure.exporters import PageXmlExporter
+
+    class _Book(_StubOrchestrator):
+        def count_pages(self, document: bytes) -> int:
+            return len(numbers)
+
+        def export(self, document, context=None):
+            return PageXmlExporter().export(document, context)
+
+    source = tmp_path / "in.v1.pdf"
+    source.write_bytes(b"fake-pdf")
+    pages = [_page(number, lines=(_line(f"l{number}", "λό\x02γος"),)) for number in numbers]
+    monkeypatch.setattr(cli, "_build_pipeline", lambda args, exporter: _Book(pages, None))
+    monkeypatch.setattr(cli, "_OUTPUT_DIR", tmp_path / "Outputs")
+    return cli.main(["run", str(source), "--format", "page", *arguments])
+
+
+@pytest.mark.parametrize(("numbers", "name"), [([1], "in.v1.xml"), ([1, 2], "in.v1.zip")])
+def test_page_export_names_the_default_file_after_its_content(
+    tmp_path, monkeypatch, numbers, name
+) -> None:
+    assert _run_page_export(tmp_path, monkeypatch, numbers) == cli.EXIT_OK
+
+    (written,) = (tmp_path / "Outputs").iterdir()
+    assert written.name == name
+    assert written.read_bytes().startswith(b"PK" if name.endswith(".zip") else b"<?xml")
+
+
+@pytest.mark.parametrize(
+    ("numbers", "asked", "right"), [([1, 2], "b.xml", "b.zip"), ([1], "b.zip", "b.xml")]
+)
+def test_page_export_refuses_a_name_that_does_not_fit_its_content(
+    tmp_path, capsys, monkeypatch, numbers, asked, right
+) -> None:
+    out = tmp_path / asked
+
+    code = _run_page_export(tmp_path, monkeypatch, numbers, "--out", str(out))
+
+    output = capsys.readouterr().err
+    assert code == cli.EXIT_USAGE
+    assert str(tmp_path / right) in output
+    assert "page 1: ok" not in output  # refused before the first page is read
+    assert not out.exists()
+
+
+def test_page_export_of_the_first_page_of_a_book_is_xml(tmp_path, monkeypatch) -> None:
+    out = tmp_path / "b.xml"
+
+    code = _run_page_export(tmp_path, monkeypatch, [1, 2], "--out", str(out), "--max-pages", "1")
+
+    assert code == cli.EXIT_OK
+    assert out.read_bytes().startswith(b"<?xml")
+
+
+def test_run_reports_the_characters_that_xml_cannot_hold(tmp_path, capsys, monkeypatch) -> None:
+    assert _run_page_export(tmp_path, monkeypatch, [1, 2], "--json") == cli.EXIT_OK
+
+    output = capsys.readouterr()
+    warnings = json.loads(output.out)["warnings"]
+    assert [(w["page"], w["type"]) for w in warnings] == [
+        (1, "replaced_characters"),
+        (2, "replaced_characters"),
+    ]
+    assert "page 2: characters that XML does not allow, written as U+FFFD: 1\n" in output.err
