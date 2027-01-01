@@ -329,3 +329,17 @@ def test_json_of_a_promotion_carries_the_model(monkeypatch, tmp_path, capsys) ->
     assert record["outcome"] == "promoted"
     assert record["model_hash"] == report.promoted.model_ref.model_hash
     assert record["improvement_pct"] == report.promoted.improvement_pct
+
+
+def test_a_sideways_page_image_is_cropped_upright_as_the_review_saw_it(tmp_path: Path) -> None:
+    import io
+
+    from PIL import Image
+
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    Image.new("L", (40, 20)).save(tmp_path / "1.jpg", exif=exif)
+
+    images = _load_page_images(tmp_path)
+
+    assert Image.open(io.BytesIO(images[1])).size == (20, 40)

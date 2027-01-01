@@ -21,9 +21,11 @@ from pathlib import Path
 from typing import NoReturn
 
 from omniocr.composition import create_training_pipeline
+from omniocr.domain.errors import IngestError
 from omniocr.domain.models import ModelRef, Script
 from omniocr.domain.result import Err
 from omniocr.domain.training import TrainingOutcome, TrainingReport
+from omniocr.infrastructure.ingest import ImagePage, image_page
 from omniocr.infrastructure.model_manifest import resolve_kraken_model
 from omniocr.infrastructure.models import sha256_file
 
@@ -147,11 +149,20 @@ _PAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
 
 
 def _load_page_images(pages_dir: Path) -> dict[int, bytes]:
-    """Map page number to image bytes, from files named ``<page number>.<ext>``."""
+    """Map page number to image bytes, from files named ``<page number>.<ext>``.
+
+    Each is read as the pipeline reads it, upright for example, because the boxes
+    of the corrections were measured on that picture.
+    """
     images: dict[int, bytes] = {}
     for path in sorted(pages_dir.iterdir()):
         if path.suffix.lower() in _PAGE_SUFFIXES and path.stem.isdigit():
-            images[int(path.stem)] = path.read_bytes()
+            document = path.read_bytes()
+            try:
+                page = image_page(document, 1)
+            except IngestError:  # cropping reports it, and only if a correction needs it
+                page = None
+            images[int(path.stem)] = page.content if isinstance(page, ImagePage) else document
     return images
 
 

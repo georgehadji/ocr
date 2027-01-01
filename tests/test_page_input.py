@@ -4,12 +4,22 @@ from __future__ import annotations
 
 import io
 import logging
+import struct
+import zlib
 from pathlib import Path
 
 import pytest
-from PIL import Image
+from PIL import Image, PngImagePlugin
 
-from omniocr.domain.models import TenantContext, UnreadablePage
+from omniocr.domain.models import (
+    BBox,
+    Confidence,
+    DocumentPage,
+    DocumentStructure,
+    OCRLine,
+    TenantContext,
+    UnreadablePage,
+)
 from omniocr.domain.result import Err, Ok
 from omniocr.infrastructure import ingest
 from omniocr.infrastructure.exporters import SearchablePdfExporter
@@ -69,6 +79,26 @@ def test_deep_images_keep_their_letters(dtype: str, paper: float, format: str) -
 
     assert gray[0, 0] == 255
     assert gray[10, 7] in (31, 32)
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        # NaN is a missing value: paper. So is an infinite one.
+        ([float("nan"), 0.0, 0.5, 1.0], [255, 0, 128, 255]),
+        ([float("inf"), float("-inf"), 0.0, 2.0], [255, 255, 0, 255]),
+        ([-1.0, 0.0, 1.0, 1.0], [0, 128, 255, 255]),
+        ([-4.0, -3.0, -2.0, -2.0], [0, 128, 255, 255]),
+        ([float("nan")] * 4, [0] * 4),
+        ([0.0] * 4, [0] * 4),
+    ],
+)
+def test_float_images_with_missing_or_negative_values(
+    values: list[float], expected: list[int]
+) -> None:
+    image = Image.fromarray(np.array([values], dtype="f4"))
+
+    assert _gray(_bytes(image, "TIFF"))[0].tolist() == expected
 
 
 def test_a_black_deep_image_is_not_an_error() -> None:
@@ -143,8 +173,54 @@ def test_an_image_over_the_pixel_limit_is_a_failed_page(monkeypatch: pytest.Monk
     pages = list(DocumentPageSource().stream(book))
 
     assert [isinstance(page, UnreadablePage) for page in pages] == [False, True, False]
-    assert isinstance(pages[1], UnreadablePage) and "11 x 10 pixels" in str(pages[1])
+    assert (
+        isinstance(pages[1], UnreadablePage) and "11 x 10 is more than 100 pixels" in pages[1].error
+    )
     assert page_image(_bytes(large), 1) == b""
+
+
+def _png_header_only(width: int, height: int) -> bytes:
+    """A PNG that declares a size and holds no pixels: decoding it is an error of its own."""
+    header = b"IHDR" + struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    data = b"IDAT" + zlib.compress(b"")
+    return b"\x89PNG\r\n\x1a\n" + b"".join(
+        struct.pack(">I", len(chunk) - 4) + chunk + struct.pack(">I", zlib.crc32(chunk))
+        for chunk in (header, data, b"IEND")
+    )
+
+
+# Pillow itself refuses the second size when it opens the file.
+@pytest.mark.parametrize("side", [13_000, 60_000])
+def test_a_huge_image_is_refused_before_it_is_decoded(side: int) -> None:
+    (page,) = DocumentPageSource().stream(_png_header_only(side, side))
+
+    assert isinstance(page, UnreadablePage)
+    assert "150000000 pixels" in page.error
+
+
+def test_a_huge_first_page_does_not_hide_the_others(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 60)
+    monkeypatch.setattr(ingest, "MAX_PAGE_PIXELS", 110)
+    large, small = Image.new("L", (20, 10)), Image.new("L", (10, 5))
+    book = _bytes(large, "TIFF", save_all=True, append_images=[small])
+
+    first, second = DocumentPageSource().stream(book)
+
+    assert isinstance(first, UnreadablePage)
+    assert isinstance(second, ImagePage) and (second.number, second.width) == (2, 10)
+
+
+def test_an_image_that_holds_the_pdf_marker_stays_an_image() -> None:
+    comment = PngImagePlugin.PngInfo()
+    comment.add_text("Comment", "scanned from %PDF-1.7")
+    document = _bytes(Image.new("L", (12, 8)), pnginfo=comment)
+    assert b"%PDF-" in document[:1024]
+
+    (page,) = _pages(document)
+
+    assert page.content is document and page_image(document, 1) == document
+    refused = SearchablePdfExporter.create(document)
+    assert isinstance(refused, Err) and "not a PDF" in str(refused.error)
 
 
 # ------------------------------------------------------------------------ PDF
@@ -199,12 +275,38 @@ def test_bytes_before_the_header_do_not_hide_a_pdf() -> None:
 
     assert (page.width, page.height) == (300, 600)
     assert Image.open(io.BytesIO(page_image(document, 1))).size == (150, 300)
-    created = SearchablePdfExporter.create(document)
-    assert isinstance(created, Ok) or "not a PDF" not in str(created.error)
     # The API stays strict, and says so.
     refused = validate_upload(document, "book.pdf", 10_000)
     assert isinstance(refused, Err) and "does not match" in str(refused.error)
     assert not is_pdf(b"x" * 1024 + b"%PDF-1.7")
+
+
+@pytest.mark.parametrize("prefix", [b"", b"\r\njunk\r\n"])
+@pytest.mark.parametrize("pixels", [ingest.MAX_PAGE_PIXELS, 300_000])
+def test_the_searchable_pdf_puts_words_where_they_are_at_any_resolution(
+    monkeypatch: pytest.MonkeyPatch, prefix: bytes, pixels: int
+) -> None:
+    fitz = pytest.importorskip("fitz")
+    if SearchablePdfExporter._find_system_font() is None:
+        pytest.skip("no Greek-capable system font on this machine")
+    monkeypatch.setattr(ingest, "MAX_PAGE_PIXELS", pixels)
+    document = prefix + _pdf(300, 300)
+    (page,) = _pages(document)
+    assert (page.width < 1250) == (pixels == 300_000)
+    # A line in the lower right quarter, as an engine would report it on this picture.
+    box = BBox(page.width // 2, page.height // 2, page.width // 3, page.height // 20)
+    line = OCRLine("l", "HELLO", Confidence(90.0), box)
+    recognized = DocumentStructure((DocumentPage(1, page.width, page.height, (line,)),))
+
+    exporter = SearchablePdfExporter.create(document)
+    assert isinstance(exporter, Ok)
+    exported = exporter.value.export(recognized, _CONTEXT)
+
+    assert isinstance(exported, Ok)
+    with fitz.open(stream=exported.value, filetype="pdf") as pdf:
+        (word,) = pdf[0].get_text("words")
+    assert word[4] == "HELLO"
+    assert word[0] == pytest.approx(150, abs=3) and 145 < word[1] < 170
 
 
 # ------------------------------------------------------------------- despeckle

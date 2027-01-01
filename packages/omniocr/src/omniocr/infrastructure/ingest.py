@@ -23,14 +23,30 @@ _PDF_POINTS_PER_INCH = 72
 MAX_PAGE_PIXELS = 150_000_000
 # A PDF reader accepts other bytes before the header, within this many.
 _PDF_HEADER_WITHIN = 1024
+# PNG, JPEG, TIFF and BigTIFF in both byte orders, JPEG 2000, GIF, BMP and WebP.
+_IMAGE_STARTS = (
+    b"\x89PNG",
+    b"\xff\xd8\xff",
+    b"II*\x00",
+    b"MM\x00*",
+    b"II+\x00",
+    b"MM\x00+",
+    b"\x00\x00\x00\x0cjP",
+    b"GIF8",
+    b"BM",
+    b"RIFF",
+)
 _EXIF_ORIENTATION = 0x0112
 
 _LOG = logging.getLogger("omniocr.ingest")
 
 
 def is_pdf(data: bytes) -> bool:
-    """Whether ``data`` is a PDF, also when a few other bytes stand before its header."""
-    return b"%PDF-" in data[:_PDF_HEADER_WITHIN]
+    """Whether ``data`` is a PDF, also when a few other bytes stand before its header.
+
+    An image can hold the same bytes, in a comment for example, and stays an image.
+    """
+    return b"%PDF-" in data[:_PDF_HEADER_WITHIN] and not data.startswith(_IMAGE_STARTS)
 
 
 def page_dpi(page: Any, dpi: int = RENDER_DPI) -> int:
@@ -132,10 +148,21 @@ class DocumentPageSource:
 
 
 def _open_image(document: bytes) -> tuple[Any, int]:
-    try:
-        from PIL import Image
+    """The image and its number of pages. Nothing is decoded yet.
 
-        image = Image.open(io.BytesIO(document))
+    The image is None when it is a single page so large that Pillow refuses it.
+    """
+    try:
+        from PIL import Image, TiffImagePlugin
+
+        try:
+            image = Image.open(io.BytesIO(document))
+        except Image.DecompressionBombError:
+            # Pillow judges a file by its first page. The others of a TIFF may be fine.
+            try:
+                image = TiffImagePlugin.TiffImageFile(io.BytesIO(document))
+            except SyntaxError:
+                return None, 1
         # The second image of an MPO file, which some phones write, is a preview or the
         # other eye of a 3D photo, not a page.
         return image, 1 if image.format == "MPO" else getattr(image, "n_frames", 1)
@@ -147,9 +174,13 @@ def _image_frame(
     document: bytes, image: Any, frames: int, number: int
 ) -> ImagePage | UnreadablePage:
     try:
+        if image is None:
+            raise ValueError(f"it has more than {MAX_PAGE_PIXELS} pixels")
         image.seek(number - 1)
         if image.width * image.height > MAX_PAGE_PIXELS:
-            raise ValueError(f"{image.width} x {image.height} pixels is too large")
+            raise ValueError(
+                f"{image.width} x {image.height} is more than {MAX_PAGE_PIXELS} pixels"
+            )
         frame = _normalized(image)
         if frame is image and frames <= 1:
             return ImagePage(1, document, image.width, image.height)
@@ -175,18 +206,37 @@ def _normalized(image: Any) -> Any:
         image.load()  # Pillow turns a TIFF itself here, and then drops the tag
         image = ImageOps.exif_transpose(image)
     if image.mode.startswith(("I", "F")):
-        # Scaled by the image's own maximum: a 12-bit scan is stored in 16 bits, and
-        # dividing by 256 would leave it almost black.
-        deep = image.convert("I").convert("F") if image.mode.startswith("I") else image
-        scale = 255 / (deep.getextrema()[1] or 1)
-        image = deep.point(lambda value: value * scale + 0.5).convert("L")
-        image.info.pop("transparency", None)  # it names a value of the old scale
+        image = _eight_bits(image)
     if "transparency" in image.info or image.getbands()[-1] in ("A", "a"):
         rgba = image.convert("RGBA")
         if rgba.getchannel("A").getextrema()[0] < 255:
             paper = Image.new("RGBA", rgba.size, "white")
             image = Image.alpha_composite(paper, rgba).convert("RGB")
     return image
+
+
+def _eight_bits(image: Any) -> Any:
+    """A deep image scaled to 0-255 by its own maximum.
+
+    A 12-bit scan is stored in 16 bits, and dividing by 256 would leave it almost black.
+    """
+    if image.mode.startswith("I"):
+        deep = image.convert("I").convert("F")
+    else:
+        import numpy as np
+        from PIL import Image
+
+        values = np.asarray(image, dtype=np.float32)
+        finite = values[np.isfinite(values)]
+        # Where a value is missing there is nothing to read: paper, not ink.
+        paper = float(finite.max()) if finite.size else 0.0
+        deep = Image.fromarray(np.nan_to_num(values, nan=paper, posinf=paper, neginf=paper))
+    low, high = deep.getextrema()
+    low = min(low, 0)  # black is 0, unless the values go below it
+    scale = 255 / ((high - low) or 1)
+    gray = deep.point(lambda value: value * scale + (0.5 - low * scale)).convert("L")
+    gray.info.pop("transparency", None)  # it names a value of the old scale
+    return gray
 
 
 def image_page(document: bytes, number: int) -> ImagePage | UnreadablePage:
