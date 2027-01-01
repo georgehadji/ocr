@@ -10,6 +10,7 @@ import pytest
 
 from omniocr.infrastructure.model_manifest import (
     ManifestEntry,
+    ManifestError,
     ModelManifest,
     resolve_kraken_model,
 )
@@ -34,26 +35,40 @@ def test_missing_manifest_file_loads_as_empty(tmp_path: Path) -> None:
     assert manifest.get("anything") is None
 
 
-def test_malformed_json_degrades_to_empty_rather_than_raising(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "content",
+    [
+        b'{"models": [{"engine": "kraken", "na',  # cut off
+        b"",
+        b"\xff\xfe\x00",  # not UTF-8
+        b"[]",
+        b"{}",
+        b'{"models": [7]}',
+        b'{"models": [{"engine": "kraken", "name": "no hash"}]}',
+    ],
+)
+def test_a_manifest_that_cannot_be_read_is_an_error_and_not_an_empty_one(
+    tmp_path: Path, content: bytes
+) -> None:
     manifest_path = tmp_path / "manifest.json"
-    manifest_path.write_text("{not valid json", encoding="utf-8")
+    manifest_path.write_bytes(content)
 
-    manifest = ModelManifest(manifest_path)
+    with pytest.raises(ManifestError, match="manifest.json"):
+        ModelManifest(manifest_path)
 
-    assert manifest.all() == ()
 
+def test_a_failed_save_keeps_the_manifest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    manifest = ModelManifest(tmp_path / "manifest.json")
+    manifest.add(_entry("first"))
 
-def test_entry_missing_required_key_degrades_to_empty(tmp_path: Path) -> None:
-    """A manifest entry missing e.g. sha256 must not crash the whole load."""
-    manifest_path = tmp_path / "manifest.json"
-    manifest_path.write_text(
-        json.dumps({"models": [{"engine": "kraken", "name": "incomplete"}]}),
-        encoding="utf-8",
-    )
+    def full(*_: object) -> None:
+        raise OSError("disk full")
 
-    manifest = ModelManifest(manifest_path)
+    monkeypatch.setattr("omniocr.infrastructure.atomic_write.os.replace", full)
+    with pytest.raises(OSError, match="disk full"):
+        manifest.add(_entry("second"))
 
-    assert manifest.all() == ()
+    assert [e.name for e in ModelManifest(tmp_path / "manifest.json").all()] == ["first"]
 
 
 def test_add_persists_and_reloads_from_disk(tmp_path: Path) -> None:
@@ -223,7 +238,7 @@ def test_resolve_kraken_model_prefers_the_manifest_default_over_filename_order(
     assert resolve_kraken_model(None, models) == str(models / "z-best.mlmodel")
 
 
-def test_resolve_kraken_model_falls_back_loudly_when_the_default_file_is_missing(
+def test_resolve_kraken_model_uses_the_only_model_when_the_default_file_is_missing(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     models = _models_dir(tmp_path, ["a-first.mlmodel", "z-best.mlmodel"], default="z-best.mlmodel")
@@ -231,6 +246,36 @@ def test_resolve_kraken_model_falls_back_loudly_when_the_default_file_is_missing
 
     assert resolve_kraken_model(None, models) == str(models / "a-first.mlmodel")
     assert "z-best.mlmodel is missing" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("default", [None, "gone.mlmodel"])
+def test_resolve_kraken_model_does_not_choose_among_several_models(
+    tmp_path: Path, default: str | None
+) -> None:
+    names = ["a.mlmodel", "b.mlmodel", *([default] if default else [])]
+    models = _models_dir(tmp_path, names, default=default)
+    if default:
+        (models / default).unlink()
+
+    with pytest.raises(ManifestError, match="a.mlmodel, b.mlmodel"):
+        resolve_kraken_model(None, models)
+
+
+def test_resolve_kraken_model_says_that_it_uses_the_only_model(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "only.mlmodel").write_bytes(b"x")
+
+    assert resolve_kraken_model(None, tmp_path) == str(tmp_path / "only.mlmodel")
+    assert "using the only model there, only.mlmodel" in capsys.readouterr().err
+
+
+def test_resolve_kraken_model_stops_at_a_damaged_manifest(tmp_path: Path) -> None:
+    models = _models_dir(tmp_path, ["a.mlmodel", "b.mlmodel"], default="b.mlmodel")
+    (models / "manifest.json").write_text("{", encoding="utf-8")
+
+    with pytest.raises(ManifestError, match="cannot read"):
+        resolve_kraken_model(None, models)
 
 
 def test_resolve_kraken_model_without_any_model_raises(tmp_path: Path) -> None:

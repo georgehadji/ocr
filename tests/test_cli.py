@@ -771,3 +771,64 @@ def test_progress_never_pollutes_stdout(tmp_path, capsys, monkeypatch) -> None:
 
     json.loads(captured.out)  # stdout must be exactly one JSON document
     assert "page 1" in captured.err
+
+
+# --- doctor and run say what is wrong with the choice of model --------------
+
+
+def _damaged_manifest(tmp_path, monkeypatch) -> None:
+    (tmp_path / "only.mlmodel").write_bytes(b"x")
+    (tmp_path / "manifest.json").write_text("{ cut of", encoding="utf-8")
+    monkeypatch.setattr(cli, "_MODELS_DIR", tmp_path)
+
+
+def test_doctor_reports_a_damaged_manifest(tmp_path, capsys, monkeypatch) -> None:
+    _damaged_manifest(tmp_path, monkeypatch)
+
+    code = cli.main(["doctor", "--json"])
+
+    assert code == cli.EXIT_ENVIRONMENT
+    assert any(
+        "cannot read the model manifest" in p
+        for p in json.loads(capsys.readouterr().out)["problems"]
+    )
+
+
+def test_doctor_shows_a_damaged_promotion_and_one_of_unknown_parent(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    from test_model_registry import _edit_index, _models, _promote
+
+    models = _models(tmp_path)
+    _promote(tmp_path, "bad", "")
+    _promote(tmp_path, "old", "")
+    _edit_index(models, lambda records: records[0].pop("engine"))
+    monkeypatch.setattr(cli, "_MODELS_DIR", models)
+
+    cli.main(["doctor", "--json"])
+    payload = json.loads(capsys.readouterr().out)
+    cli.main(["doctor"])
+    text = capsys.readouterr().out
+
+    assert any("ignoring record 1" in p for p in payload["problems"])
+    assert len(payload["model_notes"]) == 1
+    assert "its parent is unknown" in payload["model_notes"][0]
+    assert payload["model_notes"][0] in text
+
+
+@pytest.mark.parametrize("command", ["run", "eval"])
+def test_a_damaged_manifest_ends_the_command_with_the_environment_code(
+    tmp_path, capsys, monkeypatch, command
+) -> None:
+    _damaged_manifest(tmp_path, monkeypatch)
+    (tmp_path / "test").mkdir()
+    page = tmp_path / "test" / "modern-1.png"
+    page.write_bytes(b"page")
+    page.with_suffix(".txt").write_text("α", encoding="utf-8")
+    arguments = {
+        "run": ["run", str(page), "--out", str(tmp_path / "out.txt")],
+        "eval": ["eval", "--engine", "kraken", "--corpus", str(tmp_path)],
+    }
+
+    assert cli.main(arguments[command]) == cli.EXIT_ENVIRONMENT
+    assert "cannot read the model manifest" in capsys.readouterr().err

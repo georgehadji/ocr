@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -9,7 +11,12 @@ import pytest
 from omniocr.domain.models import ModelRef, Script
 from omniocr.domain.training import EvaluationReport, PromotedModel
 from omniocr.infrastructure.mlflow_registry import MlflowModelRegistry
-from omniocr.infrastructure.model_manifest import resolve_kraken_model
+from omniocr.infrastructure.model_manifest import (
+    ManifestEntry,
+    ModelManifest,
+    kraken_promotions,
+    resolve_kraken_model,
+)
 from omniocr.infrastructure.model_registry import FileModelRegistry
 from omniocr.infrastructure.models import sha256_file
 
@@ -165,3 +172,132 @@ def test_mlflow_registry_logs_a_run_to_a_sqlite_store(
     runs = mlflow.search_runs(experiment_names=["check"])
     assert len(runs) == 1
     assert runs["metrics.improvement_pct"].iloc[0] == 23.5
+
+
+# --- a damaged record, and a promotion over another model ------------------
+
+
+def _models(tmp_path: Path, default: bytes = b"default") -> Path:
+    """A models directory whose manifest names a default; returns the directory."""
+    models = tmp_path / "models"
+    models.mkdir(exist_ok=True)
+    (models / "default.mlmodel").write_bytes(default)
+    digest = sha256_file(models / "default.mlmodel")
+    ModelManifest(models / "manifest.json").add(
+        ManifestEntry("kraken", "default.mlmodel", "s", "l", digest, default=True)
+    )
+    return models
+
+
+def _promote(tmp_path: Path, name: str, parent: str) -> str:
+    """Record a promotion over the model with hash ``parent``; returns its own hash."""
+    model = replace(_promoted(tmp_path, name.encode(), name=name), parent_hash=parent)
+    assert FileModelRegistry(tmp_path / "models" / "promoted").register(model).is_ok()
+    return model.model_ref.model_hash
+
+
+def _chosen(models: Path) -> bytes:
+    return Path(resolve_kraken_model(None, models, Script.POLYTONIC)).read_bytes()
+
+
+def _edit_index(models: Path, edit) -> None:
+    index = models / "promoted" / "promoted.json"
+    records = json.loads(index.read_text(encoding="utf-8"))
+    edit(records)
+    index.write_text(json.dumps(records), encoding="utf-8")
+
+
+def test_the_parent_survives_the_registry(tmp_path: Path) -> None:
+    default = sha256_file(_models(tmp_path) / "default.mlmodel")
+    _promote(tmp_path, "tuned", default)
+
+    found = kraken_promotions(tmp_path / "models").promoted_for_script(Script.POLYTONIC)
+
+    assert found is not None and found.parent_hash == default
+
+
+def test_a_chain_of_two_promotions_over_the_default_counts(tmp_path: Path) -> None:
+    models = _models(tmp_path)
+    first = _promote(tmp_path, "first", sha256_file(models / "default.mlmodel"))
+    _promote(tmp_path, "second", first)
+
+    assert _chosen(models) == b"second"
+    assert kraken_promotions(models).findings() == ([], [])
+
+
+def test_a_chain_does_not_count_after_the_default_changed(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    models = _models(tmp_path)
+    first = _promote(tmp_path, "first", sha256_file(models / "default.mlmodel"))
+    _promote(tmp_path, "second", first)
+    _models(tmp_path, default=b"a better default")
+
+    assert _chosen(models) == b"a better default"
+    assert "was not measured against the current default" in caplog.text
+    assert len(kraken_promotions(models).findings()[1]) == 2
+
+
+def test_an_older_promotion_over_the_default_beats_a_newer_one_over_another_model(
+    tmp_path: Path,
+) -> None:
+    models = _models(tmp_path)
+    _promote(tmp_path, "good", sha256_file(models / "default.mlmodel"))
+    _promote(tmp_path, "stray", "f" * 64)
+
+    assert _chosen(models) == b"good"
+
+
+def test_parents_that_lead_in_a_circle_do_not_count(tmp_path: Path) -> None:
+    models = _models(tmp_path)
+    first = _promote(tmp_path, "first", "f" * 64)
+    second = _promote(tmp_path, "second", first)
+    _edit_index(models, lambda records: records[0].update(parent_hash=second))
+
+    assert _chosen(models) == b"default"
+
+
+def test_a_record_from_before_parents_were_stored_is_still_used(tmp_path: Path) -> None:
+    models = _models(tmp_path)
+    _promote(tmp_path, "old", "")
+    _edit_index(models, lambda records: records[0].pop("parent_hash"))
+
+    assert _chosen(models) == b"old"
+    problems, notes = kraken_promotions(models).findings()
+    assert problems == []
+    assert len(notes) == 1 and "its parent is unknown" in notes[0]
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        {"per_script_cer": {"polytonic": "much"}},
+        {"per_script_cer": {"klingon": 0.1, "polytonic": 0.1}},
+        {"per_script_cer": None},
+        {"sample_count": None},
+        {"sample_count": float("inf")},
+        {"file": "../default.mlmodel"},
+        {"parent_hash": None},
+    ],
+)
+def test_a_damaged_record_is_skipped_and_reported_and_the_others_are_used(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, damage: dict[str, object]
+) -> None:
+    models = _models(tmp_path)
+    default = sha256_file(models / "default.mlmodel")
+    _promote(tmp_path, "good", default)
+    _promote(tmp_path, "bad", default)
+    _edit_index(models, lambda records: records[1].update(damage))
+
+    assert _chosen(models) == b"good"
+    assert "ignoring record 2" in caplog.text
+    problems, _ = kraken_promotions(models).findings()
+    assert len(problems) == 1 and "ignoring record 2" in problems[0]
+
+
+def test_an_entry_that_is_no_record_does_not_hide_the_others(tmp_path: Path) -> None:
+    models = _models(tmp_path)
+    _promote(tmp_path, "good", sha256_file(models / "default.mlmodel"))
+    _edit_index(models, lambda records: records.append(7))
+
+    assert _chosen(models) == b"good"

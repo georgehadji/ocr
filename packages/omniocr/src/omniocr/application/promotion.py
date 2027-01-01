@@ -136,6 +136,7 @@ class BeatsParentOnHeldOut:
             report=candidate_report,
             improvement_pct=improvement_pct,
             checkpoint=candidate.path,
+            parent_hash=candidate.parent.model_hash,
         )
         return Ok(promoted)
 
