@@ -9,9 +9,7 @@ from pathlib import Path
 _LOG = logging.getLogger("omniocr.config")
 
 _DEFAULT_APP_NAME = "omniocr"
-_DEFAULT_DESKTOP_MODE = True
 _DEFAULT_ENABLE_VLM = False
-_DEFAULT_ENABLE_CALAMARI = False
 _DEFAULT_MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB
 _DEFAULT_REDIS_URL = "redis://localhost:6379/0"
 _DEFAULT_MAX_WORKERS = 1
@@ -35,9 +33,7 @@ _DEFAULT_KRAKEN_MODEL_PATH = ""
 @dataclass(frozen=True, slots=True)
 class Settings:
     app_name: str = _DEFAULT_APP_NAME
-    desktop_mode: bool = _DEFAULT_DESKTOP_MODE
     enable_vlm: bool = _DEFAULT_ENABLE_VLM
-    enable_calamari: bool = _DEFAULT_ENABLE_CALAMARI
     max_upload_bytes: int = _DEFAULT_MAX_UPLOAD_BYTES
     redis_url: str = _DEFAULT_REDIS_URL
     # Engine selection lives here so server/cloud editions configure recognition
@@ -144,9 +140,7 @@ class Settings:
         values = environ if environ is not None else os.environ
         return cls(
             app_name=values.get("OMNIOCR_APP_NAME", _DEFAULT_APP_NAME),
-            desktop_mode=_env_bool(values, "OMNIOCR_DESKTOP_MODE", _DEFAULT_DESKTOP_MODE),
             enable_vlm=_env_bool(values, "OMNIOCR_ENABLE_VLM", _DEFAULT_ENABLE_VLM),
-            enable_calamari=_env_bool(values, "OMNIOCR_ENABLE_CALAMARI", _DEFAULT_ENABLE_CALAMARI),
             max_upload_bytes=_env_int(
                 values, "OMNIOCR_MAX_UPLOAD_BYTES", _DEFAULT_MAX_UPLOAD_BYTES
             ),

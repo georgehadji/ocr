@@ -37,7 +37,7 @@ core with `pip install -e ".[dev,docx]"` plus the extras you need (`tesseract`, 
 `desktop` for the review UI, `server`, `cloud`, `training`; see `pyproject.toml`). Run everything from the repo root.
 
 - **CLI**: `omniocr doctor` (what's missing), `omniocr run book.pdf --out book.docx`,
-  `omniocr eval --split test`
+  `omniocr eval --corpus my-corpus --split test` (README, "Measure an engine")
 - **Desktop** (review UI): `streamlit run editions/desktop/review_ui.py`
 - **Server**: `uvicorn editions.server.main:app --port 8000` and
   `rq worker --url redis://localhost:6379 omniocr`

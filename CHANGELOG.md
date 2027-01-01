@@ -8,6 +8,11 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ## [Unreleased]
 
+### Removed — two settings that did nothing
+
+- `OMNIOCR_DESKTOP_MODE` and `OMNIOCR_ENABLE_CALAMARI`, with the `Settings` fields `desktop_mode` and `enable_calamari`.
+  They were read and never used. A variable that is still set is ignored. `--calamari-model` adds Calamari.
+
 ### Changed — the documentation matches the code
 
 - `README.md` describes the corpus folder and the baseline file of `omniocr eval`, the options `--calamari-model`,

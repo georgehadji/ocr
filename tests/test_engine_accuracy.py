@@ -221,7 +221,7 @@ def test_kraken_beats_tesseract_on_the_scan_corpus() -> None:
     """BUILD_PLAN §10 Phase 1: Kraken must beat Tesseract on real polytonic print.
 
     **SLOW** — Kraken model inference on CPU can take several minutes. Run
-    with ``--runslow`` or use ``pytest -m slow``.
+    with ``--runslow``; ``-m slow`` alone still skips it.
 
     Was ``xfail`` until 2026-09-03: the assertion was always correct, the
     corpus was not. The synthetic fixtures are Arial renders, out of domain
