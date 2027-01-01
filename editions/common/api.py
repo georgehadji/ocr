@@ -9,7 +9,6 @@ large upload to disk never blocks the event loop (CLAUDE.md rule 6).
 
 from __future__ import annotations
 
-import hmac
 import re
 import uuid
 from collections.abc import Awaitable, Callable
@@ -30,8 +29,16 @@ from omniocr.infrastructure.prometheus_metrics import ApiMetrics, render
 from omniocr.infrastructure.security import validate_upload
 from omniocr.ports.interfaces import IJobQueue, JobState, JobStatus
 
+from editions.common.upload_guard import (
+    CHALLENGE,
+    UNAUTHORIZED,
+    UploadGuard,
+    tenant_for,
+    too_large,
+)
 from editions.common.worker import queue_id, result_path, warn_if_vlm_enabled
 
+_SUBMIT_PATH = "/ocr/submit"
 _JOB_ID = re.compile(r"^[0-9a-f]{32}$")
 _CHUNK_BYTES = 1024 * 1024
 # Enough to check a file's magic bytes without reading it.
@@ -58,23 +65,11 @@ def _copy_limited(source: BinaryIO, dest: Path, limit: int) -> None:
 
 
 def _authenticator(settings: Settings) -> Callable[..., str]:
-    keys = settings.api_keys
-
     def authenticate(authorization: str | None = Header(None)) -> str:
         """Return the tenant that owns the presented ``Authorization: Bearer`` key."""
-        presented = ""
-        if authorization is not None and authorization.lower().startswith("bearer "):
-            presented = authorization[7:].strip()
-        tenant: str | None = None
-        # Compare against every key, never stopping at the first match, so the
-        # time taken does not say which key was close.
-        for key, owner in keys:
-            if hmac.compare_digest(key.encode(), presented.encode()):
-                tenant = owner
+        tenant = tenant_for(settings.api_keys, authorization)
         if tenant is None:
-            raise HTTPException(
-                401, "Missing or invalid API key", headers={"WWW-Authenticate": "Bearer"}
-            )
+            raise HTTPException(401, UNAUTHORIZED, headers=CHALLENGE)
         return tenant
 
     return authenticate
@@ -112,7 +107,7 @@ def build_router(queue: IJobQueue, settings: Settings, metrics: ApiMetrics) -> A
             raise HTTPException(404, "Job not found")
         return status
 
-    @router.post("/ocr/submit", status_code=202)
+    @router.post(_SUBMIT_PATH, status_code=202)
     def submit_ocr(
         file: UploadFile = File(...), tenant: str = Depends(authenticate)
     ) -> dict[str, str]:
@@ -131,9 +126,7 @@ def build_router(queue: IJobQueue, settings: Settings, metrics: ApiMetrics) -> A
         try:
             _copy_limited(file.file, upload, settings.max_upload_bytes)
         except _TooLarge:
-            raise HTTPException(
-                413, f"Upload exceeds {settings.max_upload_bytes} byte limit"
-            ) from None
+            raise HTTPException(413, too_large(settings.max_upload_bytes)) from None
 
         try:
             queue.submit(internal_id, upload, filename, tenant)
@@ -192,6 +185,8 @@ def create_app(title: str, queue: IJobQueue, settings: Settings) -> FastAPI:
     """The FastAPI app for an edition: its queue, plus same-origin-by-default security."""
     warn_if_vlm_enabled(settings)
     app = FastAPI(title=title, version=_package_version())
+    # Added first, so it runs last: its refusals get CORS headers and are counted.
+    app.add_middleware(UploadGuard, settings=settings)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),
@@ -208,9 +203,11 @@ def create_app(title: str, queue: IJobQueue, settings: Settings) -> FastAPI:
         response = await call_next(request)
         # The route template, never the URL: a job id in the label would make a series per job.
         route = request.scope.get("route")
+        # An upload the guard refused never reached a route.
+        refused = _SUBMIT_PATH if request.url.path == _SUBMIT_PATH else "unmatched"
         metrics.requests.labels(
             method=request.method,
-            route=route.path if route is not None else "unmatched",
+            route=route.path if route is not None else refused,
             status=str(response.status_code),
         ).inc()
         return response

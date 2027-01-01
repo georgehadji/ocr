@@ -5,13 +5,19 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
+import stat
+from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
-from time import perf_counter
+from time import monotonic, perf_counter, time
 
 from omniocr.application.pipeline import PipelineOrchestrator
 from omniocr.application.structure.running_heads import without_running_heads
+from omniocr.domain.errors import TimeLimitReached
 from omniocr.domain.models import TenantContext
 from omniocr.domain.result import Err
+from omniocr.infrastructure.atomic_write import write_atomic
 from omniocr.infrastructure.config import Settings
 from omniocr.infrastructure.prometheus_metrics import WorkerMetrics
 from omniocr.ports.interfaces import JobState
@@ -20,6 +26,12 @@ _LOG = logging.getLogger("omniocr.worker")
 
 # A reason longer than this is cut: it goes back to an API client.
 _REASON_MAX = 200
+
+# What the editions write, named by ``queue_id``; anything else in the folders is not
+# theirs to delete. The two never match the same file, so each age limit applies to its
+# own files even when uploads and results share a folder.
+_RESULT_FILE = re.compile(r"[0-9a-f]{16}-[0-9a-f]{32}\.md(?:\.part)?|\.[0-9a-f]{32}\.part")
+_UPLOAD_FILE = re.compile(r"[0-9a-f]{16}-[0-9a-f]{32}\.(?!md$)\w+")
 
 
 class JobFailed(RuntimeError):
@@ -97,12 +109,60 @@ def result_path(settings: Settings, job_id: str) -> Path:
     return settings.result_dir / f"{job_id}.md"
 
 
+def purge_expired(folder: Path, names: re.Pattern[str], max_age_s: float, now: float) -> None:
+    """Delete files in ``folder`` that match ``names``, last written over ``max_age_s`` ago.
+
+    Only regular files: a link or a folder is left alone, whatever its name.
+    A file that cannot be deleted is logged and left: cleaning up never fails a job.
+    """
+    try:
+        found = [path for path in folder.iterdir() if names.fullmatch(path.name)]
+    except OSError:  # no folder yet: nothing was ever stored
+        return
+    for path in found:
+        try:
+            found_stat = path.lstat()  # never the target of a link
+            if stat.S_ISREG(found_stat.st_mode) and now - found_stat.st_mtime > max_age_s:
+                path.unlink()
+        except FileNotFoundError:
+            pass  # another worker was faster
+        except OSError as exc:
+            _LOG.warning("could not delete expired %s: %s", path.name, exc)
+
+
+def start_job(settings: Settings, upload: Path) -> None:
+    """Clean up before a job: expired results, and uploads that a killed worker left.
+
+    ``upload`` is this job's own. It counts as new from here on, so that neither
+    this call nor another worker's deletes it after a long wait in the queue.
+    """
+    with suppress(OSError):
+        os.utime(upload)
+    now = time()
+    purge_expired(settings.result_dir, _RESULT_FILE, settings.result_ttl_s, now)
+    purge_expired(settings.upload_dir, _UPLOAD_FILE, settings.upload_ttl_s, now)
+
+
+def _time_left(job_timeout_s: int | None) -> Callable[[], bool] | None:
+    """Whether a job that starts now may begin another page.
+
+    It says no a little before the queue's own limit. RQ raises its alarm once,
+    and a page that it interrupts is recorded as failed like any other, so a
+    check against the full limit could let the job run on with no second alarm.
+    """
+    if job_timeout_s is None:
+        return None
+    ends = monotonic() + job_timeout_s - min(60.0, job_timeout_s * 0.1)
+    return lambda: monotonic() < ends
+
+
 def run_job(
     upload: Path,
     out: Path,
     pipeline: PipelineOrchestrator,
     context: TenantContext,
     metrics: WorkerMetrics | None = None,
+    job_timeout_s: int | None = None,
 ) -> dict[str, int]:
     """Recognize ``upload``, write the export to ``out`` atomically, delete the upload.
 
@@ -111,16 +171,19 @@ def run_job(
     ``metrics`` counts the job and the failures on its pages. Returns the page
     counts, which the queue keeps as the job's result: a run where some pages
     failed is ``done`` and the counts are how a client tells it from a full one.
+    ``job_timeout_s`` is the queue's limit; a job about to reach it fails.
     """
-    partial = out.with_name(out.name + ".part")
     started = perf_counter()
     outcome = JobState.FAILED.value
     try:
         # A ``JobFailed`` message goes back to the API client, so it is built
         # from names only (an error class, a failure kind, a stage). The raw
         # text, which may carry a server path or URL, stays in the worker log.
-        result = pipeline.run(upload.read_bytes(), context)
+        result = pipeline.run(upload.read_bytes(), context, _time_left(job_timeout_s))
         if isinstance(result, Err):
+            if isinstance(result.error, TimeLimitReached):
+                _LOG.warning("job reached its time limit: %s", upload.name)
+                raise JobFailed("the job reached its time limit")
             _LOG.warning("job failed reading %s: %s", upload.name, result.error)
             raise JobFailed(f"the document could not be read ({type(result.error).__name__})")
         # A page that fails is kept in the document with its failure, so a run
@@ -138,17 +201,12 @@ def run_job(
         if isinstance(exported, Err):
             _LOG.warning("job failed exporting %s: %s", upload.name, exported.error)
             raise JobFailed(f"export failed ({type(exported.error).__name__})")
-        out.parent.mkdir(parents=True, exist_ok=True)
-        partial.write_bytes(exported.value)
-        os.replace(partial, out)
+        write_atomic(out, exported.value)
         outcome = JobState.DONE.value
         return {
             "pages_total": len(pages),
             "pages_failed": sum(1 for page in pages if page.failures),
         }
-    except BaseException:
-        partial.unlink(missing_ok=True)
-        raise
     finally:
         upload.unlink(missing_ok=True)
         if metrics is not None:

@@ -15,7 +15,7 @@ from omniocr.infrastructure.prometheus_metrics import PageMetricsBus, worker_met
 
 from editions.cloud.celery_app import app
 from editions.cloud.composition import create_cloud_pipeline
-from editions.common.worker import result_path, run_job
+from editions.common.worker import result_path, run_job, start_job
 
 
 @app.task  # type: ignore[untyped-decorator]
@@ -28,7 +28,15 @@ def process_ocr(job_id: str, upload: str, tenant: str) -> dict[str, int]:
     failed on a bad page just fails again later.
     """
     settings = Settings.from_env()
+    start_job(settings, Path(upload))
     context = TenantContext(organization_id=tenant, user_id="worker", subscription_tier="cloud")
     metrics = worker_metrics()
     pipeline = create_cloud_pipeline(settings, PageMetricsBus(metrics))
-    return run_job(Path(upload), result_path(settings, job_id), pipeline, context, metrics)
+    return run_job(
+        Path(upload),
+        result_path(settings, job_id),
+        pipeline,
+        context,
+        metrics,
+        settings.job_timeout_s,
+    )
