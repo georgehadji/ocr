@@ -466,6 +466,10 @@ class _Books:
         self._app = AppTest.from_file(str(_UI), default_timeout=60)
         return self.open(content, *lines, fails=fails)
 
+    def recognize(self, *lines: str) -> None:
+        """What recognition finds from now on."""
+        self._lines = lines
+
     def _upload(self) -> io.BytesIO:
         return _Upload(self._content, str(self._uploads))
 
@@ -537,6 +541,34 @@ def test_a_half_written_session_is_set_aside_and_the_book_opens(books: _Books) -
     assert app.session_state["review_document"] is not None
     (kept,) = books.sessions.iterdir()
     assert any(kept.name in w.value for w in app.sidebar.warning)
+
+
+def test_a_retry_still_says_that_the_session_was_set_aside(books: _Books) -> None:
+    """The retry finds no session file any more, so it must not clear the warning."""
+    _accept_and_save(books.open(b"A", "α"), "p1-l0", "ά")
+    (path,) = books.sessions.glob("*.json")
+    path.write_bytes(path.read_bytes()[:40])
+
+    app = books.reopen(b"A", fails=True)
+    (kept,) = books.sessions.iterdir()
+    assert any(kept.name in w.value for w in app.sidebar.warning)
+
+    books.recognize("α")
+    next(b for b in app.button if b.label == "🔁 Retry OCR").click().run()
+    assert app.session_state["review_document"] is not None
+    assert any(kept.name in w.value for w in app.sidebar.warning)
+
+
+def test_the_warning_about_one_book_is_not_shown_for_the_next(books: _Books) -> None:
+    _accept_and_save(books.open(b"A", "α"), "p1-l0", "ά")
+    (path,) = books.sessions.glob("*.json")
+    path.write_bytes(b"{")
+    books.reopen(b"A", fails=True)
+
+    app = books.open(b"B", "β")
+
+    assert app.session_state["review_document"] is not None
+    assert app.session_state["session_warning"] == ""
 
 
 def test_a_session_that_cannot_be_set_aside_stops_before_a_save_can_replace_it(

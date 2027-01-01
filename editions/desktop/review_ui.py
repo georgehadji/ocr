@@ -612,13 +612,15 @@ if phase is ReviewPhase.OCR_FAILED:
 if uploaded_file is not None and phase is ReviewPhase.OCR_RUNNING:
     pdf_bytes = uploaded_file.read()
     file_name = uploaded_file.name
+    if pdf_bytes != st.session_state.file_bytes:
+        # Kept for a retry: by then the file is set aside and `load` finds nothing.
+        st.session_state.session_warning = ""
     st.session_state.file_bytes = pdf_bytes
     st.session_state.file_name = file_name
 
     # Empty until the document is there to match a saved session against. If
     # recognition fails, the next upload starts clean.
     _start_review(SessionData())
-    st.session_state.session_warning = ""
     loaded = SessionStore(SESSION_DIR).load(document_id(pdf_bytes))
     session: SessionData | None = None
     if isinstance(loaded, Err):
@@ -693,6 +695,9 @@ if uploaded_file is not None and phase is ReviewPhase.OCR_RUNNING:
     except Exception as exc:
         _fail_ocr(f"{type(exc).__name__}: {exc}")
 
+if st.session_state.session_warning:
+    st.sidebar.warning(st.session_state.session_warning)
+
 # ---------- Review UI ----------
 
 if st.session_state.review_document is not None:
@@ -709,8 +714,6 @@ if st.session_state.review_document is not None:
     if failed_pages:
         st.sidebar.caption(f"⚠️ {failed_pages} failed")
 
-    if st.session_state.session_warning:
-        st.sidebar.warning(st.session_state.session_warning)
     waiting = [entry for entry in st.session_state.unmatched_lines if entry.text is not None]
     if waiting:
         on_pages = sorted({entry.page for entry in waiting if entry.page is not None})
