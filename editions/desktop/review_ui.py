@@ -36,14 +36,14 @@ from omniocr.domain.models import (
     DocumentStructure,
     Script,
     TenantContext,
-    apply_suggestions,
+    apply_suggestion,
     document_id,
 )
 from omniocr.domain.errors import SessionStoreError
 from omniocr.domain.result import Err, Result
 from omniocr.infrastructure.config import Settings
 from omniocr.infrastructure.corrections_store import SqliteCorrectionStore
-from omniocr.infrastructure.exporters import MarkdownExporter
+from omniocr.infrastructure.exporters import MarkdownExporter, PlainTextExporter
 from omniocr.infrastructure.logging import configure_logging
 from omniocr.infrastructure.review import (
     VISION_REASONS,
@@ -55,12 +55,13 @@ from omniocr.infrastructure.review import (
     UndoLog,
     agreed_changes,
     build_review_document,
+    bulk_changes,
     changed_words_html,
     group_suggestions_by_reason,
     line_anchors,
     line_view_html,
     match_session,
-    page_images,
+    page_image,
     pages_without_answers,
     pending_commit,
     persist_reviewed_lines,
@@ -242,7 +243,7 @@ _DEFAULTS: list[tuple[str, Any]] = [
     ("ocr_error", None),  # why recognition failed, until the reviewer retries
     ("ocr_failed_upload", None),  # file_id of the upload that raised `ocr_error`
     ("confirm_new", False),  # "New session" is waiting for the reviewer to confirm
-    ("decoded_images", {}),  # page_number → PIL.Image cache for fast navigation
+    ("decoded_images", {}),  # page_number → PIL.Image or None; only pages looked at
     ("undo_log", UndoLog()),
     ("unmatched_lines", ()),  # saved work that fits no line, until the reviewer places it
     ("placements", {}),  # length of the undo log before a placement → the placed SavedLine
@@ -335,24 +336,23 @@ _FLAG_NOTES = {
 }
 
 
-def _page_image(page: ReviewPage) -> Image.Image:
-    """The decoded page image, from a small cache."""
-    cached: dict[int, Image.Image] = st.session_state.decoded_images
-    image = cached.get(page.number)
-    if image is None:
-        image = Image.open(io.BytesIO(page.image_bytes)).convert("RGB")
-        cached[page.number] = image
+def _page_image(page: ReviewPage) -> Image.Image | None:
+    """The page as an image, rendered when first looked at; None when it has none."""
+    cached: dict[int, Image.Image | None] = st.session_state.decoded_images
+    if page.number not in cached:
+        data = page_image(st.session_state.file_bytes, page.number)
+        cached[page.number] = Image.open(io.BytesIO(data)).convert("RGB") if data else None
         if len(cached) > 20:
             # The oldest entry: never the page just added.
             del cached[next(iter(cached))]
-    return image
+    return cached[page.number]
 
 
 def _render_print(page: ReviewPage, line: ReviewLine) -> None:
     """The line as printed, for a line the readings do not settle."""
-    if not page.image_bytes:
-        return
     image = _page_image(page)
+    if image is None:
+        return
     left, top, right, bottom = scaled_box(page, line.bbox, image.width, line.bbox.h // 3)
     if left < right and top < bottom:
         st.image(image.crop((left, top, right, bottom)))
@@ -369,7 +369,7 @@ def _render_suggestions(
             note = _FLAG_NOTES.get(s.reason, f"flag only ({s.source_text[:30]})")
             st.write(f"⚑ **{s.reason}**: {note}")
             continue
-        proposed = apply_suggestions(display, [s])
+        proposed = apply_suggestion(display, s, read_as=line.text)
         if proposed == display:
             continue  # accepted already, or its words are gone
         st.markdown(
@@ -686,7 +686,7 @@ if uploaded_file is not None and phase is ReviewPhase.OCR_RUNNING:
 
             # Build review document from pipeline output
             doc_struct = DocumentStructure(pages=tuple(pages))
-            review_doc = build_review_document(doc_struct, page_images(pdf_bytes))
+            review_doc = build_review_document(doc_struct)
             if session is not None:
                 _start_review(match_session(session, review_doc))
             st.session_state.review_document = review_doc
@@ -796,22 +796,7 @@ if st.session_state.review_document is not None:
 
     # --- Batch actions ---
     st.sidebar.subheader("⚡ Batch actions")
-    if st.sidebar.button("Accept all reversible", use_container_width=True, type="primary"):
-        accepted = 0
-        for page in doc.pages:
-            for line in page.lines:
-                # A vision model's reading is accepted line by line, against the
-                # image: in bulk it would become unread "ground truth".
-                applicable = [
-                    s for s in line.suggestions if s.reversible and s.reason not in VISION_REASONS
-                ]
-                current = _final_text(line)
-                updated = apply_suggestions(current, applicable)
-                if updated != current:
-                    _accept(line, updated)
-                    accepted += len(applicable)
-        st.sidebar.success(f"Accepted {accepted} suggestions")
-        st.rerun()
+    bulk_slot = st.sidebar.container()  # filled after the lines are drawn
 
     if st.sidebar.button("Clear all corrections", use_container_width=True):
         st.session_state.ground_truth_lines.clear()
@@ -916,22 +901,19 @@ if st.session_state.review_document is not None:
     if left_out:
         st.sidebar.caption(f"Left out of the files: {left_out} running heads and page numbers")
 
-    export_md = "\n\n".join(
-        f"## Page {p.number}\n\n" + "\n".join(line_.text for line_ in p.lines)
-        for p in export_doc.pages
-    )
-    export_txt = "\n".join(line_.text for p in export_doc.pages for line_ in p.lines)
-
     base = Path(file_name).stem
     col_md, col_txt = st.sidebar.columns(2)
-    with col_md:
-        st.download_button(
-            "📄 .md", export_md.encode("utf-8"), f"{base}.md", use_container_width=True
-        )
-    with col_txt:
-        st.download_button(
-            "📄 .txt", export_txt.encode("utf-8"), f"{base}.txt", use_container_width=True
-        )
+    for column, exporter, suffix in (
+        (col_md, MarkdownExporter(), "md"),
+        (col_txt, PlainTextExporter(), "txt"),
+    ):
+        exported = exporter.export(export_doc, ctx)
+        if isinstance(exported, Err):
+            column.error(str(exported.error))
+        else:
+            column.download_button(
+                f"📄 .{suffix}", exported.value, f"{base}.{suffix}", use_container_width=True
+            )
 
     # Searchable PDF export (requires PyMuPDF)
     if st.sidebar.button("📕 Export searchable PDF", use_container_width=True):
@@ -1064,8 +1046,9 @@ if st.session_state.review_document is not None:
             )
             st.session_state.show_bbox = show_bbox
 
-            if page.image_bytes:
-                img = _page_image(page).copy()
+            page_picture = _page_image(page)
+            if page_picture is not None:
+                img = page_picture.copy()
                 if show_bbox:
                     from PIL import ImageDraw
 
@@ -1103,9 +1086,18 @@ if st.session_state.review_document is not None:
 
             # Drawn after the lines: a line typed just before the click is
             # recorded by then, and an edited line is skipped.
-            agreed = agreed_changes(
-                page, {**st.session_state.edited_lines, **st.session_state.ground_truth_lines}
-            )
+            reviewed = {**st.session_state.edited_lines, **st.session_state.ground_truth_lines}
+            bulk = [change for p in doc.pages for change in bulk_changes(p, reviewed)]
+            with bulk_slot:
+                if st.button("Accept all reversible", use_container_width=True, type="primary"):
+                    for line, text in bulk:
+                        _accept(line, text)
+                    st.rerun()
+                st.caption(
+                    f"Changes {len(bulk)} lines. Left for you: lines you accepted or edited, words "
+                    "with more than one proposal, whole-line suggestions and vision-model readings."
+                )
+            agreed = agreed_changes(page, reviewed)
             if agreed:
                 with image_col:
                     st.caption("Look through the marked changes first. Edited lines are skipped.")

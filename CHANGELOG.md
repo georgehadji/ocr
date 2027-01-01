@@ -8,6 +8,16 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ## [Unreleased]
 
+### Fixed — suggestions on the wrong word, and notes missing from reviewed files
+
+- A suggestion no longer moves to another copy of its word. With two proposals for a word that stands in a line twice,
+  "Accept all reversible" applied both, the second one to the other copy. Single clicks could do the same.
+- An accepted suggestion that makes its word longer is no longer offered again. A second click damaged the word.
+- "Accept all reversible" now leaves these for the reviewer: lines already accepted or edited, words with more than one
+  proposal, and suggestions that replace the whole line. The review UI says how many lines it will change.
+- Files from the review UI say which pages could not be read, as the CLI's do. Before, such a page looked blank.
+- The review UI draws a page's image when the page is opened. Before, it kept an image of every page in memory.
+
 ### Fixed — saved review work on the wrong line, or lost
 
 - A reopened session puts a correction back on the line it was made on, found by its OCR text and, where a page repeats

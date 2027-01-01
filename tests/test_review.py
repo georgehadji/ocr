@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import re
+from collections.abc import Callable
 from dataclasses import replace
 
 import pytest
@@ -17,22 +19,34 @@ from omniocr.domain.models import (
     ModelRef,
     OCRBlock,
     OCRLine,
+    OCRParagraph,
+    PageFailure,
     RegionType,
     Script,
     Suggestion,
+    TenantContext,
 )
 from omniocr.domain.proofreading import ProofreadReport
+from omniocr.infrastructure.exporters import (
+    DocxExporter,
+    MarkdownExporter,
+    PlainTextExporter,
+    SearchablePdfExporter,
+)
 from omniocr.infrastructure.review import (
     ReviewDocument,
     agreed_changes,
     build_review_document,
     build_review_page,
     changed_words_html,
+    bulk_changes,
     group_suggestions_by_reason,
+    page_image,
     pages_without_answers,
     reviewed_document,
     scaled_box,
 )
+from omniocr.ports.interfaces import IExporter
 
 
 def _page(number: int = 1) -> DocumentPage:
@@ -75,19 +89,18 @@ def _page(number: int = 1) -> DocumentPage:
 def test_build_review_page_structure() -> None:
     """ReviewPage preserves page metadata and line details."""
     page = _page()
-    review = build_review_page(page, b"image-data")
+    review = build_review_page(page)
 
     assert review.number == 1
     assert review.width == 600
     assert review.height == 800
-    assert review.image_bytes == b"image-data"
     assert len(review.lines) == 2
 
 
 def test_review_line_confidence_flag() -> None:
     """Lines below 50% confidence are marked as low confidence."""
     page = _page()
-    review = build_review_page(page, b"")
+    review = build_review_page(page)
 
     assert review.lines[0].text == "Ἑλληνικά"
     assert review.lines[0].confidence == 92.0
@@ -100,7 +113,7 @@ def test_review_line_confidence_flag() -> None:
 
 def test_review_line_preserves_metadata() -> None:
     """Script, region type, and reading order are preserved."""
-    review = build_review_page(_page(), b"")
+    review = build_review_page(_page())
 
     assert review.lines[0].script == "polytonic"
     assert review.lines[0].region_type == "main"
@@ -114,7 +127,7 @@ def test_review_line_suggestions_grouped_by_id() -> None:
     suggestions = {
         "line-1-1": (Suggestion("line-1-1", "source", "suggestion", "check", True),),
     }
-    review = build_review_page(_page(), b"", suggestions)
+    review = build_review_page(_page(), suggestions)
 
     matching = [line for line in review.lines if line.line_id == "line-1-1"]
     assert len(matching) == 1
@@ -125,19 +138,17 @@ def test_review_line_suggestions_grouped_by_id() -> None:
 def test_build_review_document_assembles_multiple_pages() -> None:
     """ReviewDocument correctly stitches pages together."""
     doc = DocumentStructure(pages=(_page(1), _page(2)))
-    review = build_review_document(doc, [b"img-1", b"img-2"])
+    review = build_review_document(doc)
 
     assert len(review.pages) == 2
     assert review.pages[0].number == 1
-    assert review.pages[0].image_bytes == b"img-1"
     assert review.pages[1].number == 2
-    assert review.pages[1].image_bytes == b"img-2"
 
 
 def test_group_suggestions_by_reason_counts() -> None:
     """Suggestion counts are correctly tallied across pages."""
     doc = DocumentStructure(pages=(_page(1), _page(2)))
-    review = build_review_document(doc, [b"", b""])
+    review = build_review_document(doc)
     counts = group_suggestions_by_reason(review)
 
     assert counts.get("check_casing", 0) == 2  # one per page
@@ -146,7 +157,7 @@ def test_group_suggestions_by_reason_counts() -> None:
 def test_build_review_page_empty_lines() -> None:
     """A page with no lines produces an empty review page."""
     page = DocumentPage(number=1, width=100, height=100)
-    review = build_review_page(page, b"")
+    review = build_review_page(page)
     assert len(review.lines) == 0
     assert len(review.failures) == 0
 
@@ -186,7 +197,7 @@ def test_review_line_carries_engine_blocks() -> None:
         ),
     )
 
-    review = build_review_page(page, b"")
+    review = build_review_page(page)
 
     assert len(review.lines[0].blocks) == 1
     assert review.lines[0].blocks[0].provenance is not None
@@ -195,7 +206,7 @@ def test_review_line_carries_engine_blocks() -> None:
 
 def test_review_line_blocks_default_empty() -> None:
     """A line with no per-engine blocks yields an empty tuple, never None."""
-    review = build_review_page(_page(1), b"")
+    review = build_review_page(_page(1))
     assert review.lines[0].blocks == ()
 
 
@@ -211,7 +222,7 @@ class TestPersistReviewedLines:
     def _document() -> ReviewDocument:
         from omniocr.infrastructure.review import build_review_document
 
-        return build_review_document(DocumentStructure(pages=(_page(1),)), [b""])
+        return build_review_document(DocumentStructure(pages=(_page(1),)))
 
     def test_appends_only_lines_the_reviewer_touched(self, tmp_path) -> None:
         """An untouched OCR line is not ground truth (CLAUDE.md rule 1)."""
@@ -489,61 +500,50 @@ class TestPageImages:
         Image.new("RGB", (40, 30), "white").save(buffer, format="PNG")
         return buffer.getvalue()
 
-    def test_a_png_upload_gives_its_own_image_and_builds_a_review_document(self) -> None:
+    def test_a_png_upload_is_its_own_image(self) -> None:
         """An image used to be handed to PyMuPDF as a PDF, which raised."""
-        from omniocr.infrastructure.review import page_images
-
         png = self._png()
-        images = page_images(png)
 
-        assert images == [png]
-        document = build_review_document(DocumentStructure(pages=(_page(1),)), images)
-        assert document.pages[0].image_bytes == png
+        assert page_image(png, 1) == png
+        assert page_image(png, 2) == b""
 
-    def test_a_multi_page_tiff_gives_one_image_per_frame(self) -> None:
+    def test_each_frame_of_a_multi_page_tiff_is_a_page(self) -> None:
         import io
 
         from PIL import Image
 
-        from omniocr.infrastructure.review import page_images
-
-        frames = [Image.new("RGB", (40, 30), color) for color in ("white", "black", "red")]
+        colors = ("white", "black", "red")
+        frames = [Image.new("RGB", (40, 30), color) for color in colors]
         buffer = io.BytesIO()
         frames[0].save(buffer, format="TIFF", save_all=True, append_images=frames[1:])
 
-        images = page_images(buffer.getvalue())
+        for number, frame in reversed(list(enumerate(frames, start=1))):
+            image = Image.open(io.BytesIO(page_image(buffer.getvalue(), number)))
+            assert image.format == "PNG"
+            assert image.getpixel((0, 0)) == frame.getpixel((0, 0))
 
-        assert len(images) == 3
-        assert all(image.startswith(b"\x89PNG") for image in images)
-
-    def test_a_pdf_gives_one_png_per_page(self) -> None:
-        import pytest
-
+    def test_only_the_pdf_page_asked_for_is_rendered(self) -> None:
         fitz = pytest.importorskip("fitz")
-        from omniocr.infrastructure.review import page_images
 
         pdf = fitz.open()
-        pdf.new_page()
-        pdf.new_page()
+        pdf.new_page(width=72, height=72)
+        pdf.new_page(width=144, height=72)
         data = pdf.tobytes()
         pdf.close()
 
-        images = page_images(data)
+        sizes = [fitz.Pixmap(page_image(data, number)).width for number in (1, 2)]
 
-        assert len(images) == 2
-        assert all(image.startswith(b"\x89PNG") for image in images)
+        assert sizes == [150, 300]
+        assert page_image(data, 3) == b""
 
-    def test_unreadable_documents_give_no_images(self) -> None:
-        from omniocr.infrastructure.review import page_images
-
-        assert page_images(b"not an image") == []
-        assert page_images(b"%PDF-1.7 truncated") == []
+    def test_unreadable_documents_give_no_image(self) -> None:
+        assert page_image(b"not an image", 1) == b""
+        assert page_image(b"%PDF-1.7 truncated", 1) == b""
 
 
 def test_agreed_changes_skip_reviewed_lines_and_other_reasons() -> None:
     page = build_review_page(
         _page(),
-        b"",
         {
             "line-1-1": [Suggestion("line-1-1", "a", "b", PROOFREAD_AGREED)],
             "line-1-2": [Suggestion("line-1-2", "a", "c", PROOFREAD_DISPUTED)],
@@ -571,7 +571,7 @@ def test_changed_words_are_marked_and_escaped(current: str, proposed: str, plain
 
 
 def test_a_box_is_scaled_to_the_image_and_stays_on_the_page() -> None:
-    page = build_review_page(_page(), b"")  # 600 x 800
+    page = build_review_page(_page())  # 600 x 800
     assert scaled_box(page, BBox(10, 20, 100, 40), 300) == (5, 10, 55, 30)
     assert scaled_box(page, BBox(0, 780, 600, 40), 300, padding=10) == (0, 385, 300, 400)
 
@@ -582,11 +582,11 @@ def test_pages_without_answers_are_only_those_that_were_to_be_proofread() -> Non
         replace(_page(2), proofread=ProofreadReport()),
         replace(_page(3), proofread=ProofreadReport(errors=("no stored answer",))),
     )
-    assert pages_without_answers(build_review_document(DocumentStructure(pages=pages), [])) == [3]
+    assert pages_without_answers(build_review_document(DocumentStructure(pages=pages))) == [3]
 
 
 def test_the_reviewed_document_carries_the_final_text() -> None:
-    review = build_review_document(DocumentStructure(pages=(_page(3),)), [b""])
+    review = build_review_document(DocumentStructure(pages=(_page(3),)))
 
     exported = reviewed_document(review, lambda line: line.text.upper())
 
@@ -594,3 +594,94 @@ def test_the_reviewed_document_carries_the_final_text() -> None:
     assert (page.number, page.width, page.height) == (3, 600, 800)
     assert [line.text for line in page.lines] == ["ἙΛΛΗΝΙΚΆ", "LOW CONF TEXT"]
     assert page.lines[0].bbox == BBox(10, 20, 300, 30)
+
+
+def _proposal(source: str, text: str, start: int, line_id: str = "line-1-1") -> Suggestion:
+    return Suggestion(
+        line_id, source, text, "confusion_candidate", True, start, start + len(source)
+    )
+
+
+def test_bulk_changes_take_only_words_with_one_proposal() -> None:
+    page = replace(
+        _page(),
+        suggestions=(
+            _proposal("low", "ἕνα", 0, "line-1-2"),
+            _proposal("low", "ἕνα", 0, "line-1-2"),  # the same proposal twice is no choice
+            _proposal("text", "δύο", 9, "line-1-2"),
+            _proposal("text", "τρία", 9, "line-1-2"),
+            Suggestion("line-1-1", "Ἑλληνικά", "ἑλληνικά", "unicode_nfc"),
+        ),
+    )
+    review = build_review_document(DocumentStructure(pages=(page,))).pages[0]
+
+    assert [(line.line_id, text) for line, text in bulk_changes(review, {})] == [
+        ("line-1-2", "ἕνα conf text")
+    ]
+    assert bulk_changes(review, {"line-1-2": "typed"}) == []
+
+
+def test_a_changed_line_loses_its_engine_and_an_unchanged_one_keeps_it() -> None:
+    run = EngineRun("kraken", ModelRef("kraken", "m", "h"), "h", (), "t")
+    block = OCRBlock("b", "x", Confidence(90.0), BBox(0, 0, 1, 1), run)
+    page = _page()
+    lines = tuple(replace(line, provenance=run, blocks=(block,)) for line in page.lines)
+    page = replace(page, lines=lines, paragraphs=(OCRParagraph("p", lines, "before the review"),))
+
+    exported = reviewed_document(
+        build_review_document(DocumentStructure(pages=(page,))),
+        lambda line: "typed" if line.line_id == "line-1-1" else line.text,
+    ).pages[0]
+
+    changed, unchanged = exported.lines
+    assert changed == replace(lines[0], text="typed", provenance=None, blocks=())
+    assert unchanged == lines[1]
+    assert exported.paragraphs == ()
+
+
+def _markdown(data: bytes) -> str:
+    return data.decode("utf-8")
+
+
+def _docx(data: bytes) -> str:
+    docx = pytest.importorskip("docx")
+    return "\n".join(p.text for p in docx.Document(io.BytesIO(data)).paragraphs)
+
+
+def _pdf_notes(data: bytes) -> str:
+    fitz = pytest.importorskip("fitz")
+    with fitz.open(stream=data, filetype="pdf") as pdf:
+        return "\n".join(note.info["content"] for page in pdf for note in page.annots())
+
+
+def _blank_pdf() -> bytes:
+    fitz = pytest.importorskip("fitz")
+    with fitz.open() as pdf:
+        pdf.new_page()
+        data: bytes = pdf.tobytes()
+    return data
+
+
+@pytest.mark.parametrize(
+    ("make", "read"),
+    [
+        (MarkdownExporter, _markdown),
+        (PlainTextExporter, _markdown),
+        (DocxExporter, _docx),
+        (lambda: SearchablePdfExporter(_blank_pdf()), _pdf_notes),
+    ],
+    ids=["markdown", "text", "docx", "pdf"],
+)
+def test_a_failed_page_keeps_its_note_through_the_review(
+    make: Callable[[], IExporter], read: Callable[[bytes], str]
+) -> None:
+    """Without it, a page nobody could read looks blank in the exported book."""
+    failed = DocumentPage(1, 600, 800, failures=(PageFailure("EngineError", "no engine ran"),))
+    review = build_review_document(DocumentStructure(pages=(failed,)))
+
+    exported = make().export(
+        reviewed_document(review, lambda line: line.text), TenantContext("o", "u", "desktop")
+    )
+
+    assert exported.is_ok()
+    assert "Page 1 could not be read: no engine ran" in read(exported.value).replace("**", "")

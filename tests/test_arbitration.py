@@ -301,5 +301,5 @@ def test_a_page_the_engines_read_nothing_on_carries_an_unverified_reading(
     assert page.unverified_text == KRAKEN  # `_run` checks the export leaves it out
     assert page.suggestions == ()
     assert _run(texts, texts, _Reader(EngineError("down"))).unverified_text == ""
-    [review_page] = build_review_document(DocumentStructure((page,)), []).pages
+    [review_page] = build_review_document(DocumentStructure((page,))).pages
     assert review_page.unverified_text == KRAKEN

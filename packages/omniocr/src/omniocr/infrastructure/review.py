@@ -16,7 +16,7 @@ import html
 import re
 from collections import Counter
 from collections.abc import Callable, Container, Mapping, MutableMapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from enum import StrEnum
@@ -33,14 +33,15 @@ from omniocr.domain.models import (
     DocumentPage,
     DocumentStructure,
     OCRBlock,
-    OCRLine,
     PageFailure,
     Script,
     Suggestion,
+    SuggestionKind,
+    apply_suggestions,
 )
 from omniocr.domain.proofreading import ProofreadReport
 from omniocr.domain.result import Result
-from omniocr.infrastructure.ingest import DocumentPageSource, ImagePage
+from omniocr.infrastructure.ingest import ImagePage, image_page
 from omniocr.ports.interfaces import ICorrectionStore
 
 # Suggestions from a vision model. Each is accepted by a person who looks at the
@@ -73,7 +74,7 @@ class ReviewPage:
     number: int
     width: int
     height: int
-    image_bytes: bytes
+    source: DocumentPage  # as the pipeline gave it; an export is built from it
     lines: Tuple[ReviewLine, ...] = field(default_factory=tuple)
     failures: Tuple[PageFailure, ...] = field(default_factory=tuple)
     unverified_text: str = ""
@@ -96,7 +97,6 @@ def _is_low_confidence(confidence: Confidence) -> bool:
 
 def build_review_page(
     page: DocumentPage,
-    image_bytes: bytes,
     line_suggestions: Mapping[str, Sequence[Suggestion]] | None = None,
 ) -> ReviewPage:
     """Assemble a ``ReviewPage`` from pipeline output.
@@ -125,7 +125,7 @@ def build_review_page(
         number=page.number,
         width=page.width,
         height=page.height,
-        image_bytes=image_bytes,
+        source=page,
         lines=review_lines,
         failures=page.failures,
         unverified_text=page.unverified_text,
@@ -133,48 +133,42 @@ def build_review_page(
     )
 
 
-def build_review_document(
-    document: DocumentStructure,
-    page_images: Sequence[bytes],
-) -> ReviewDocument:
-    """Assemble a ``ReviewDocument`` from pipeline output and raw page images."""
+def build_review_document(document: DocumentStructure) -> ReviewDocument:
+    """Assemble a ``ReviewDocument`` from pipeline output."""
     suggestions_by_line: dict[str, list[Suggestion]] = {}
     for page in document.pages:
         for suggestion in page.suggestions:
             suggestions_by_line.setdefault(suggestion.line_id, []).append(suggestion)
 
-    review_pages = tuple(
-        build_review_page(
-            page, page_images[index] if index < len(page_images) else b"", suggestions_by_line
-        )
-        for index, page in enumerate(document.pages)
+    return ReviewDocument(
+        pages=tuple(build_review_page(page, suggestions_by_line) for page in document.pages)
     )
-    return ReviewDocument(pages=review_pages)
 
 
 def reviewed_document(
     review: ReviewDocument, final_text: Callable[[ReviewLine], str]
 ) -> DocumentStructure:
-    """The reviewed pages as a document to export, with ``final_text`` for each line."""
-    return DocumentStructure(
-        pages=tuple(
-            DocumentPage(
-                number=page.number,
-                width=page.width,
-                height=page.height,
-                lines=tuple(
-                    OCRLine(
-                        id=line.line_id,
-                        text=final_text(line),
-                        confidence=Confidence(line.confidence),
-                        bbox=line.bbox,
-                    )
-                    for line in page.lines
-                ),
-            )
-            for page in review.pages
+    """The reviewed pages as a document to export, with ``final_text`` for each line.
+
+    All else the pipeline recorded is kept, such as the note on a failed page. A
+    line with other text loses its engine, which did not read that text, and
+    paragraphs go because they hold the text from before the review.
+    """
+
+    def reviewed_page(page: ReviewPage) -> DocumentPage:
+        texts = {line.line_id: final_text(line) for line in page.lines}
+        return replace(
+            page.source,
+            lines=tuple(
+                line
+                if texts[line.id] == line.text
+                else replace(line, text=texts[line.id], blocks=(), provenance=None)
+                for line in page.source.lines
+            ),
+            paragraphs=(),
         )
-    )
+
+    return DocumentStructure(pages=tuple(reviewed_page(page) for page in review.pages))
 
 
 def group_suggestions_by_reason(
@@ -203,6 +197,32 @@ def agreed_changes(page: ReviewPage, reviewed: Container[str]) -> list[tuple[Rev
         for suggestion in line.suggestions
         if suggestion.reason == PROOFREAD_AGREED and suggestion.reversible
     ]
+
+
+def bulk_changes(page: ReviewPage, reviewed: Container[str]) -> list[tuple[ReviewLine, str]]:
+    """What "Accept all reversible" changes on ``page``, without the ``reviewed`` lines.
+
+    Only words with one proposal. A choice between proposals, a replacement of
+    the whole line and a vision model's reading are left for a person.
+    """
+    changes: list[tuple[ReviewLine, str]] = []
+    for line in page.lines:
+        if line.line_id in reviewed:
+            continue
+        spans = [
+            s
+            for s in line.suggestions
+            if s.kind is SuggestionKind.REPLACE and s.reason not in VISION_REASONS
+        ]
+        proposals: dict[tuple[int | None, int | None], set[str]] = {}
+        for s in spans:
+            proposals.setdefault((s.start, s.end), set()).add(s.suggestion_text)
+        text = apply_suggestions(
+            line.text, [s for s in spans if len(proposals[s.start, s.end]) == 1]
+        )
+        if text != line.text:
+            changes.append((line, text))
+    return changes
 
 
 def pages_without_answers(document: ReviewDocument) -> list[int]:
@@ -696,39 +716,28 @@ def pending_commit(reviewed: Mapping[str, str], committed: Mapping[str, str]) ->
     return {line_id: text for line_id, text in reviewed.items() if committed.get(line_id) != text}
 
 
-def page_images(document: bytes, dpi: int = 150) -> list[bytes]:
-    """One image per page for the review pane; ``b""`` where a page won't render.
+def page_image(document: bytes, number: int, dpi: int = 150) -> bytes:
+    """The image of page ``number`` for the review pane; ``b""`` when there is none.
 
-    A PDF is rendered with PyMuPDF. Anything else is an image, read with the
-    frame handling the pipeline uses, so a multi-page TIFF gives one image per
-    page here exactly as it gives one page to the pipeline. Returns ``[]`` when
-    the document cannot be read at all (or PyMuPDF is missing for a PDF); the
-    pane then shows its "no page image" notice.
+    A PDF page is rendered with PyMuPDF. Anything else is an image, read with
+    the frame handling the pipeline uses, so a multi-page TIFF has the same
+    pages here. There is none when the document or the page cannot be read, or
+    PyMuPDF is missing for a PDF; the pane then shows its "no page image" notice.
     """
     if document[:4] == b"%PDF":
         try:
             import fitz
 
-            source = fitz.open(stream=document, filetype="pdf")
+            with fitz.open(stream=document, filetype="pdf") as pdf:
+                image: bytes = pdf[number - 1].get_pixmap(dpi=dpi).tobytes("png")
+                return image
         except Exception:
-            return []
-        images: list[bytes] = []
-        try:
-            for page in source:
-                try:
-                    images.append(page.get_pixmap(dpi=dpi).tobytes("png"))
-                except Exception:
-                    images.append(b"")
-        finally:
-            source.close()
-        return images
+            return b""
     try:
-        return [
-            page.content if isinstance(page, ImagePage) else b""
-            for page in DocumentPageSource(text_layer=False).stream(document)
-        ]
+        page = image_page(document, number)
     except IngestError:
-        return []
+        return b""
+    return page.content if isinstance(page, ImagePage) else b""
 
 
 __all__ = [
@@ -746,13 +755,14 @@ __all__ = [
     "agreed_changes",
     "build_review_document",
     "build_review_page",
+    "bulk_changes",
     "changed_words_html",
     "confidence_style",
     "group_suggestions_by_reason",
     "line_anchors",
     "line_view_html",
     "match_session",
-    "page_images",
+    "page_image",
     "pages_without_answers",
     "pending_commit",
     "persist_reviewed_lines",
