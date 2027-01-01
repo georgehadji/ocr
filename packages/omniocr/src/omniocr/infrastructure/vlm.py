@@ -68,6 +68,9 @@ class VLMEngine(IOCREngine):
     # model's reasoning counts toward the limit too. Only used tokens are billed.
     max_tokens = 8192
     timeout_s = 120
+    # Repeat only for a slow, busy or broken server. An answer that cannot be used
+    # would most likely come back the same at temperature 0, and is paid for.
+    retry = True
 
     def __init__(
         self,
@@ -92,6 +95,7 @@ class VLMEngine(IOCREngine):
             timeout_s=self.timeout_s,
             site_url=site_url,
             site_name=site_name,
+            retry=self.retry,
         )
         self._model = model
         self._prompt = prompt

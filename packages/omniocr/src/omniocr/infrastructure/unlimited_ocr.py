@@ -78,6 +78,7 @@ class UnlimitedOCREngine(VLMEngine):
     # ~160 s per page on an 8 GB laptop card.
     max_tokens = 8192
     timeout_s = 600
+    retry = False  # most failures are that timeout; the breaker skips the server instead
 
     def __init__(
         self,

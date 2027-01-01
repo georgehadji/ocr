@@ -19,6 +19,8 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 - A vision model's answer that was cut off at the token limit counts as a failure, not as a whole page. The engines'
   text stays as it is. Each doubtful line is flagged `vlm_unavailable`; a page on which the engines read nothing gets a
   warning that names the error, as it now does for every failure of a vision model.
+- A page is sent to the cloud vision model a second time only when the server is slow, busy or broken. An answer that
+  was cut off, or that has no lines in the expected form, is no longer asked and paid for again.
 - A line whose box starts a little off the page no longer makes the whole answer fail.
 - The text form (`repr`) of the vision model reader no longer contains any part of its key.
 - An empty `OMNIOCR_UNLIMITED_OCR_URL` means that it is not set.
