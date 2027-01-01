@@ -17,6 +17,20 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
   exit code.
 - A word inside two lines goes to the smaller one, when one line lies inside the box of a larger one.
 
+### Fixed — images and PDF pages that were read badly or not at all
+
+- 16-bit, 12-bit and floating-point images, and images with a transparent background, are no longer read as blank pages.
+- A photo that is stored sideways is turned upright. The second image of an MPO file, which some phones write, is no
+  longer read as a page.
+- Despeckle keeps more accents, breathings and dots on images below 300 DPI. It assumed 300 DPI before.
+- A PDF page larger than A0 is read at a lower resolution, with a warning in the log, so that it cannot use up the
+  memory. An image over 150 million pixels is a failed page.
+- A review session saved for such a photo or page opens with each line that its text names for certain in place. Saved
+  lines whose text stood on the page more than once wait in the list of unplaced lines, in any session saved before this
+  version. Nothing is dropped.
+- `scripts/train_kraken.py` reads the page images the same way, so that it crops a turned photo where the review did.
+- A PDF with a few other bytes before its header is read as a PDF. The API still refuses such a file with a 400.
+
 ### Fixed — uploads and jobs in the server and cloud editions
 
 - An upload without a valid key, or over the size limit, is refused before its body is read. An upload that does not
