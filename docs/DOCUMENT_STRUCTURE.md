@@ -52,12 +52,13 @@ ending in a hyphen is the *expected* incidence for the material. The defect is
 that nothing joins them, not that they occur.
 
 Detect: line ends `-` (U+002D), `‐` (U+2010), `¬`, or U+00AD; a next line
-exists in the same column; the next line begins lowercase.
+exists in the same column; the next line begins lowercase. A hyphen next to a
+digit (`1821-` / `1825`) and two dashes (`εἶπε --`) are plain line breaks.
 
 The hard case is undecidable from geometry alone: a real compound
 (`Ἑλληνο-γαλλικός`) broken at its own hyphen is indistinguishable from a
 syllabic break. So decide lexically, using the lexicons `SuggestOnlyCorrector`
-already loads via `lexicons_by_script()`:
+already loads via `lexicons_by_script()`, without the punctuation around the word:
 
 | `AB` in lexicon | `A-B` in lexicon | Action |
 |---|---|---|

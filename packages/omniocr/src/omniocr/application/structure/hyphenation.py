@@ -3,14 +3,19 @@ from __future__ import annotations
 import re
 from typing import Mapping
 
+from omniocr.application.post_correction import lexicon_form
 from omniocr.domain.models import JoinSeparator, JoinVerdict, LineJoin, OCRLine, Script
 from omniocr.ports.interfaces import ILexicon
 
 HYPHENS = ("-", "‐", "¬", "\u00ad")
+_DASHES = (*HYPHENS, "–", "—")
 
 
 def extract_join_candidates(first_text: str, second_text: str) -> tuple[str, str, str] | None:
     """Extract word A and word B from two consecutive lines if the first ends with a hyphen.
+
+    Two dashes are punctuation, and a hyphen next to a digit is part of a range
+    (``1821-`` / ``1825``): neither breaks a word.
 
     Returns (A, B, exact_hyphen_char) or None.
     """
@@ -29,6 +34,8 @@ def extract_join_candidates(first_text: str, second_text: str) -> tuple[str, str
     if len(last_word) < 2 or last_word[-1] != last_char:
         return None
     A = last_word[:-1]
+    if A[-1] in _DASHES or A[-1].isdigit():
+        return None
 
     # Split second line by spaces to find the first word
     second_words = second_text.strip().split()
@@ -38,7 +45,7 @@ def extract_join_candidates(first_text: str, second_text: str) -> tuple[str, str
 
     # Strip any trailing punctuation from B to get a clean word
     B_clean = re.sub(r"[^\w]+$", "", B)
-    if not B_clean:
+    if not B_clean or B_clean[0].isdigit():
         return None
 
     return A, B_clean, last_char
@@ -58,8 +65,8 @@ class Dehyphenator:
 
         lexicon = self.lexicons.get(first.script)
 
-        ab_word = A + B
-        ab_hyphenated = A + "-" + B
+        ab_word = lexicon_form(A + B)
+        ab_hyphenated = lexicon_form(A + "-" + B)
 
         ab_in_lexicon = lexicon.contains(ab_word) if lexicon is not None else False
         ab_hyphenated_in_lexicon = lexicon.contains(ab_hyphenated) if lexicon is not None else False

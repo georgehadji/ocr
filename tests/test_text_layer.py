@@ -13,7 +13,9 @@ forgoes a speedup.
 from __future__ import annotations
 
 import io
+import logging
 import unicodedata
+from types import SimpleNamespace
 from typing import Any, Sequence
 
 import pytest
@@ -26,6 +28,7 @@ from omniocr.domain.result import Ok, Result
 from omniocr.infrastructure.ingest import RENDER_DPI, DocumentPageSource
 from omniocr.infrastructure.text_layer import (
     ENGINE_NAME,
+    GREEK_SHARE_MIN,
     TEXT_COVERAGE_MIN,
     extract_text_layer,
 )
@@ -160,6 +163,83 @@ class TestGate:
     def _accepts(lines: int) -> bool:
         with _born_digital(lines=lines) as doc:
             return bool(extract_text_layer(doc[0], RENDER_DPI))
+
+
+def _page_of(*texts: str) -> Any:
+    """A page whose layer covers it and holds exactly these words."""
+    words = [(0.0, 0.0, 100.0, 50.0, text, 0, 0, i) for i, text in enumerate(texts)]
+    return SimpleNamespace(
+        get_images=lambda full: [],
+        get_text=lambda mode: words,
+        rect=SimpleNamespace(width=100.0, height=100.0),
+        rotation=0,
+        number=6,
+    )
+
+
+class TestCharacterGate:
+    """G3: the boxes of a page with a broken font are right, its characters are not."""
+
+    def test_greek_in_an_old_encoding_read_as_latin_is_recognized(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        line = "Το βυζαντινόν μνημείον της Θεσσαλονίκης".encode("iso8859-7").decode("latin-1")
+        doc = fitz.open()
+        page = doc.new_page(width=PAGE_WIDTH, height=PAGE_HEIGHT)
+        _write(page, [(40.0, 60.0 + 18.0 * i, line, 11.0) for i in range(32)])
+        assert extract_text_layer(page, RENDER_DPI), "the other gates must accept it"
+
+        with caplog.at_level(logging.INFO):
+            assert extract_text_layer(page, RENDER_DPI, Script.POLYTONIC) == ()
+
+        assert "page 1: text layer not used" in caplog.text
+        assert "letters are Greek" in caplog.text
+
+    @pytest.mark.parametrize("word", ["\ue042\ue037", "λό\ue037ος", "λό\ufffdος", "\ufffd"])
+    def test_characters_without_a_meaning_are_recognized(
+        self, word: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.INFO):
+            assert extract_text_layer(_page_of("λόγος", word), 72, Script.POLYTONIC) == ()
+
+        assert "page 7" in caplog.text and "no Unicode meaning" in caplog.text
+
+    def test_a_symbol_font_bullet_does_not_cost_the_exact_text(self) -> None:
+        lines = extract_text_layer(_page_of("\uf0b7", "λόγος"), 72, Script.POLYTONIC)
+
+        assert [line.text for line in lines] == ["\uf0b7 λόγος"]
+
+    def test_a_page_of_english_is_recognized(self) -> None:
+        page = _page_of("a", "page", "of", "English")
+
+        assert extract_text_layer(page, 72, Script.ANCIENT) == ()
+
+    @pytest.mark.parametrize("script", [Script.MIXED, Script.UNKNOWN])
+    def test_english_is_read_when_the_script_is_not_greek(self, script: Script) -> None:
+        assert extract_text_layer(_page_of("English"), 72, script)
+
+    def test_the_share_of_greek_letters_decides(self) -> None:
+        greek = round(GREEK_SHARE_MIN * 100)
+
+        enough = _page_of("α" * greek, "a" * (100 - greek))
+        too_few = _page_of("α" * (greek - 1), "a" * (101 - greek))
+
+        assert extract_text_layer(enough, 72, Script.MODERN)
+        assert extract_text_layer(too_few, 72, Script.MODERN) == ()
+
+    def test_a_page_of_numbers_has_no_letters_to_judge(self) -> None:
+        assert extract_text_layer(_page_of("1821", "1825"), 72, Script.MODERN)
+
+    def test_a_refused_page_still_reaches_recognition(self) -> None:
+        line = "An English page in a Greek book, long enough."
+        doc = fitz.open()
+        page = doc.new_page(width=PAGE_WIDTH, height=PAGE_HEIGHT)
+        _write(page, [(40.0, 60.0 + 18.0 * i, line, 11.0) for i in range(32)])
+
+        (read,) = DocumentPageSource(script=Script.POLYTONIC).stream(doc.tobytes())
+
+        assert read.text_lines == ()
+        assert read.content[:4] == b"\x89PNG"
 
 
 class TestExtraction:

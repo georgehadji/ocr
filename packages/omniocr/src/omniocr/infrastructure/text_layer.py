@@ -16,7 +16,7 @@ book is a scan whose producer stamped a running head and folio onto every page
 as real text. A presence test cannot tell that from a born-digital page, and
 getting it wrong costs eight times more accuracy than the feature can win.
 
-So two gates, both failing safe — a rejected page is rasterised and recognised
+So three gates, all failing safe — a rejected page is rasterised and recognised
 exactly as before, and the feature can only ever forgo a speedup:
 
 ``G1`` the page embeds **no raster image**. A page carrying one is a scan or a
@@ -32,10 +32,19 @@ not overlap and are not close: its 62 scanned pages top out at ``txt_cov``
 0.010, and its 5 born-digital pages run 0.433–0.552. The threshold sits in a
 42x gap, not on a judgement call. That the same document contains both is why
 the gate is per page rather than per document.
+
+``G3`` the characters are the ones printed. A font without a usable character map
+gives replacement or private-use characters, and an old Greek font gives Latin
+letters. The page looks right and the boxes are right, so only the characters show
+it. For a Greek ``script`` the layer is used only when it holds no such character
+and at least ``GREEK_SHARE_MIN`` of its letters are Greek. A private-use character
+that stands alone is a list bullet from a symbol font, and is no reason to refuse
+the exact text around it.
 """
 
 from __future__ import annotations
 
+import logging
 import unicodedata
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Sequence
@@ -64,6 +73,14 @@ ENGINE_NAME = "pdf_text_layer"
 # worst real body page (0.433). Costs one page in the target book — a sparse
 # title page at 0.063 — which is then recognised, the safe direction.
 TEXT_COVERAGE_MIN = 0.10
+
+# G3. A page that is truly in Latin letters, such as a bibliography, falls below it too
+# and is recognized.
+GREEK_SHARE_MIN = 0.50
+
+_NOT_GREEK = frozenset({Script.MIXED, Script.UNKNOWN})
+
+_LOG = logging.getLogger(__name__)
 
 # PDF user space is 1/72 inch, fixed by the spec. Duplicated from ingest rather
 # than imported to keep the dependency one-way: ingest calls this module.
@@ -193,6 +210,27 @@ def _coverage(words: Sequence[Word], page_area: float) -> float:
     return covered / page_area
 
 
+def _is_greek(letter: str) -> bool:
+    return "\u0370" <= letter <= "\u03ff" or "\u1f00" <= letter <= "\u1fff"
+
+
+def _unusable_characters(words: Sequence[Word]) -> str | None:
+    """G3: why these cannot be the characters of a Greek page, or None."""
+    texts = [unicodedata.normalize("NFC", word[4]) for word in words]
+    broken = sum(
+        char == "\ufffd" or (len(text) > 1 and unicodedata.category(char) == "Co")
+        for text in texts
+        for char in text
+    )
+    if broken:
+        return f"{broken} characters have no Unicode meaning"
+    letters = [char for text in texts for char in text if char.isalpha()]
+    greek = sum(map(_is_greek, letters))
+    if greek < GREEK_SHARE_MIN * len(letters):
+        return f"{greek} of {len(letters)} letters are Greek"
+    return None
+
+
 def extract_text_layer(
     page: "fitz.Page", dpi: int, script: Script = Script.UNKNOWN
 ) -> tuple[OCRLine, ...]:
@@ -231,6 +269,11 @@ def extract_text_layer(
     rect = page.rect
     if _coverage(words, abs(rect.width * rect.height)) < TEXT_COVERAGE_MIN:
         return ()
+    if script not in _NOT_GREEK:
+        problem = _unusable_characters(words)
+        if problem is not None:
+            _LOG.info("page %d: text layer not used, page recognized: %s", page.number + 1, problem)
+            return ()
 
     scale = dpi / _PDF_POINTS_PER_INCH
     page_number = page.number + 1
@@ -282,4 +325,4 @@ def _union(blocks: Sequence[OCRBlock]) -> BBox:
     return BBox(x=left, y=top, w=max(1, right - left), h=max(1, bottom - top))
 
 
-__all__ = ["ENGINE_NAME", "TEXT_COVERAGE_MIN", "extract_text_layer"]
+__all__ = ["ENGINE_NAME", "GREEK_SHARE_MIN", "TEXT_COVERAGE_MIN", "extract_text_layer"]
