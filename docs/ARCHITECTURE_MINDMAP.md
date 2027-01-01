@@ -158,7 +158,7 @@ graph LR
 
 ### Path 1: User Upload → OCR → Review (Desktop)
 
-- **Sequence:** `editions/desktop/review_ui.py:upload` → `settings.from_env()` → `pipeline.count_pages(doc)` → `pipeline.run_iteratively(doc, ctx)` → per-page: `ingest.stream()` → `preprocess.process()` → `kraken.segment()` → `router.route()` → `kraken.extract()` + `tesseract.extract()` → `_boxes_overlap()` → `reconciler.reconcile()` → `post_corrector.correct()` → `DocumentPage` → `yield (num, page)` → `build_review_document(pages, images)` → `st.image` + `st.write`
+- **Sequence:** `editions/desktop/review_ui.py:upload` → `settings.from_env()` → `pipeline.count_pages(doc)` → `pipeline.run_iteratively(doc, ctx)` → per-page: `ingest.stream()` → `preprocess.process()` → `kraken.segment()` → `router.route()` → `kraken.extract()` + `tesseract.extract()` → `_boxes_overlap()` → `reconciler.reconcile()` → `post_corrector.correct()` → `DocumentPage` → `yield (num, page)` → `build_review_document(pages)` → `page_image(document, number)` for the page shown → `st.image` + `st.write`
 - **State Changes:** `st.session_state.ground_truth_lines` (mutable via Accept button), `st.session_state.edited_lines` (mutable via text input). Domain models remain frozen/immutable throughout [VERIFIED: `frozen=True` on all models]
 - **Failure Modes:** Kraken `pageseg` missing → `ImportError` caught → `LayoutError` wrapped in `PageFailure` [VERIFIED: `kraken.py:65-71`]. Tesseract `image_to_data()` failure → `except Exception: return Err(EngineError(...))` [VERIFIED: `tesseract.py:57-58`]. PipelineError at stream level → `run_iteratively` yields nothing for remaining pages [VERIFIED: `pipeline.py:246`].
 - **Observability Gap:** VLM API call latency unlogged [VERIFIED: `vlm.py:164` — `urllib.request.urlopen()` with no per-request timing]. Per-page timing logged for pipeline but not for individual engine sub-calls.
@@ -219,7 +219,7 @@ graph LR
 | `TenantContext` | `org_id, user_id, tier, custom_model_id` | `domain/models.py:156` | Every pipeline stage call | in-memory (passed through call chain) |
 | `PipelineEvent` | `event_type, page_number, detail, duration_ms` | `domain/models.py:99` | Pipeline (producer); InMemoryEventBus subscribers (consumer) | in-memory |
 | `ReviewLine` | `line_id, text, confidence, bbox, script, region_type, reading_order, suggestions, is_low_confidence` | `infrastructure/review.py:28` | `build_review_page` (producer); Streamlit UI (consumer) | `st.session_state` |
-| `ReviewPage` | `number, width, height, image_bytes, lines, failures` | `infrastructure/review.py:43` | `build_review_page` (producer); Streamlit UI (consumer) | `st.session_state` |
+| `ReviewPage` | `number, width, height, source, lines, failures` | `infrastructure/review.py:43` | `build_review_page` (producer); Streamlit UI (consumer) | `st.session_state` |
 | `Settings` | `app_name, desktop_mode, enable_vlm, enable_calamari, max_upload_bytes, vlm_api_key` | `infrastructure/config.py:15` | All editions, composition roots | in-memory / `OMNIOCR_*` env vars |
 | `RegressionBaseline` | `cer: float, wer: float` | `application/metrics.py:13` | `regression_exceeded`, `test_regression.py` | `tests/corpus/baselines.json` |
 

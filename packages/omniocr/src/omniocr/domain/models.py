@@ -164,7 +164,29 @@ class Suggestion:
         return SuggestionKind.REPLACE
 
 
-def apply_suggestion(text: str, suggestion: Suggestion) -> str:
+def _neighbours(text: str, start: int, end: int) -> tuple[str, str]:
+    """The characters around a span. The ends of the line count as spaces."""
+    before, after = text[start - 1] if start else " ", text[end : end + 1] or " "
+    return " " if before.isspace() else before, " " if after.isspace() else after
+
+
+def _locate(text: str, suggestion: Suggestion, read_as: str | None) -> tuple[int, int] | None:
+    """Where ``suggestion``'s words are in ``text``; None when that is not certain."""
+    source, start, end = suggestion.source_text, suggestion.start, suggestion.end
+    if start is None or end is None:
+        return None
+    found = start
+    if text[start:end] != source:
+        if text.count(source) != 1 or (read_as is not None and read_as.count(source) != 1):
+            return None
+        found = text.index(source)
+    place = found, found + len(source)
+    if read_as is not None and _neighbours(text, *place) != _neighbours(read_as, start, end):
+        return None  # part of a longer word now, such as the one this suggestion put there
+    return place
+
+
+def apply_suggestion(text: str, suggestion: Suggestion, read_as: str | None = None) -> str:
     """The one place a suggestion is applied to a line's text. Pure.
 
     Without a span the suggestion replaces the whole line. With one it replaces
@@ -173,37 +195,41 @@ def apply_suggestion(text: str, suggestion: Suggestion) -> str:
     span the text no longer matches is relocated only when ``source_text`` now
     occurs exactly once (an earlier accepted edit changed the length); anything
     ambiguous is left alone rather than guessed.
+
+    ``read_as`` is the line as the engine read it. Give it when ``text`` may
+    have been edited: words that stood in the line twice are then never
+    relocated, because the copy still there can be the other one. Words that
+    became part of a longer word are not replaced inside it.
     """
     if not suggestion.reversible:
         return text
     if suggestion.start is None or suggestion.end is None:
         return suggestion.suggestion_text
-    start, end = suggestion.start, suggestion.end
-    if text[start:end] != suggestion.source_text:
-        if text.count(suggestion.source_text) != 1:
-            return text
-        start = text.index(suggestion.source_text)
-        end = start + len(suggestion.source_text)
-    return text[:start] + suggestion.suggestion_text + text[end:]
+    place = _locate(text, suggestion, read_as)
+    if place is None:
+        return text
+    return text[: place[0]] + suggestion.suggestion_text + text[place[1] :]
 
 
 def apply_suggestions(text: str, suggestions: Sequence[Suggestion]) -> str:
-    """Apply several suggestions to one line: whole-line first, then spans right to left.
+    """Apply several suggestions to one line: whole-line first, then the spans.
 
-    Right to left keeps each remaining span valid after a replacement that
-    changes the length.
+    Every span is located before any is applied, so one replacement cannot
+    send another to a different copy of its word. Of spans that overlap, the
+    first given is applied. Right to left keeps the places found valid.
     """
     # A suggestion is a span only when both ends are set, as in ``apply_suggestion``
     # and ``Suggestion.kind``; half a span is a whole-line replacement.
     for suggestion in suggestions:
         if suggestion.start is None or suggestion.end is None:
             text = apply_suggestion(text, suggestion)
-    spans = sorted(
-        (s for s in suggestions if s.start is not None and s.end is not None),
-        key=lambda s: -(s.start or 0),
-    )
-    for suggestion in spans:
-        text = apply_suggestion(text, suggestion)
+    chosen: list[tuple[int, int, str]] = []
+    for suggestion in suggestions:
+        place = _locate(text, suggestion, None) if suggestion.reversible else None
+        if place and all(place[1] <= start or end <= place[0] for start, end, _ in chosen):
+            chosen.append((*place, suggestion.suggestion_text))
+    for start, end, replacement in sorted(chosen, reverse=True):
+        text = text[:start] + replacement + text[end:]
     return text
 
 

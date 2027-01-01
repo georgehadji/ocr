@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from omniocr.domain.models import BBox, document_id
+from omniocr.domain.models import BBox, DocumentPage, document_id
 from omniocr.domain.result import Err, Ok
 from omniocr.infrastructure.review import (
     ReviewDocument,
@@ -30,7 +30,7 @@ def _document(*lines: tuple[str, str, int], page: int = 1) -> ReviewDocument:
                 number=page,
                 width=600,
                 height=800,
-                image_bytes=b"",
+                source=DocumentPage(page, 600, 800),
                 lines=tuple(
                     ReviewLine(line_id, text, 90.0, BBox(10, y, 300, 30), "polytonic", "main", i)
                     for i, (line_id, text, y) in enumerate(lines)

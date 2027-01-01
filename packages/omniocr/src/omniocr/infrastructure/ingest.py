@@ -97,27 +97,46 @@ class DocumentPageSource:
     @staticmethod
     def _stream_image(document: bytes) -> Iterator[ImagePage | UnreadablePage]:
         """One page per frame: a multi-page TIFF is a book, not one image."""
-        try:
-            from PIL import Image, ImageSequence
-
-            image = Image.open(io.BytesIO(document))
-            frames = getattr(image, "n_frames", 1)
-        except Exception as exc:
-            raise IngestError(f"image ingestion failed: {exc}") from exc
-        if frames <= 1:
-            yield ImagePage(1, document, image.width, image.height)
-            return
-        for number, frame in enumerate(ImageSequence.Iterator(image), start=1):
-            try:
-                # shortcut: modes PNG cannot hold (CMYK, 16-bit) are read as
-                # RGB; use a wider encoder if 16-bit scans turn up.
-                if frame.mode not in ("1", "L", "P", "RGB", "RGBA"):
-                    frame = frame.convert("RGB")
-                buffer = io.BytesIO()
-                frame.save(buffer, format="PNG")
-                yield ImagePage(number, buffer.getvalue(), frame.width, frame.height)
-            except Exception as exc:
-                yield UnreadablePage(number, f"image frame {number} could not be read: {exc}")
+        image, frames = _open_image(document)
+        for number in range(1, frames + 1):
+            yield _image_frame(document, image, frames, number)
 
 
-__all__ = ["DocumentPageSource", "ImagePage"]
+def _open_image(document: bytes) -> tuple[Any, int]:
+    try:
+        from PIL import Image
+
+        image = Image.open(io.BytesIO(document))
+        return image, getattr(image, "n_frames", 1)
+    except Exception as exc:
+        raise IngestError(f"image ingestion failed: {exc}") from exc
+
+
+def _image_frame(
+    document: bytes, image: Any, frames: int, number: int
+) -> ImagePage | UnreadablePage:
+    if frames <= 1:
+        return ImagePage(1, document, image.width, image.height)
+    try:
+        image.seek(number - 1)
+        frame = image
+        # shortcut: modes PNG cannot hold (CMYK, 16-bit) are read as
+        # RGB; use a wider encoder if 16-bit scans turn up.
+        if frame.mode not in ("1", "L", "P", "RGB", "RGBA"):
+            frame = frame.convert("RGB")
+        buffer = io.BytesIO()
+        frame.save(buffer, format="PNG")
+        return ImagePage(number, buffer.getvalue(), frame.width, frame.height)
+    except Exception as exc:
+        return UnreadablePage(number, f"image frame {number} could not be read: {exc}")
+
+
+def image_page(document: bytes, number: int) -> ImagePage | UnreadablePage:
+    """Page ``number`` of an image document, without reading the pages before it."""
+    image, frames = _open_image(document)
+    if not 1 <= number <= frames:
+        return UnreadablePage(number, f"the image has {frames} pages")
+    return _image_frame(document, image, frames, number)
+
+
+__all__ = ["DocumentPageSource", "ImagePage", "image_page"]

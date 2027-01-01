@@ -76,9 +76,8 @@ def _app(
         proofread=proofread,
     )
     app = AppTest.from_file(str(_UI), default_timeout=60)
-    app.session_state["review_document"] = build_review_document(
-        DocumentStructure(pages=(page,)), [image]
-    )
+    app.session_state["review_document"] = build_review_document(DocumentStructure(pages=(page,)))
+    app.session_state["file_bytes"] = image
     app.session_state["file_name"] = "book.pdf"
     app.session_state["edit_mode"] = edit_mode
     if accepted is not None:
@@ -412,9 +411,9 @@ def test_going_back_past_the_image_cache_does_not_fail() -> None:
     Image.new("RGB", (30, 40), "white").save(buffer, format="PNG")
     app = _app(edit_mode=False)
     app.session_state["review_document"] = build_review_document(
-        DocumentStructure(pages=(DocumentPage(number=1, width=30, height=40),)),
-        [buffer.getvalue()],
+        DocumentStructure(pages=(DocumentPage(number=1, width=30, height=40),))
     )
+    app.session_state["file_bytes"] = buffer.getvalue()
     app.session_state["decoded_images"] = {n: Image.new("RGB", (1, 1)) for n in range(5, 25)}
     app.run()
     assert not app.exception
@@ -426,6 +425,80 @@ def test_the_files_leave_out_a_folio_and_say_so() -> None:
 
     assert not app.exception
     assert any("Left out of the files: 1 running" in c.value for c in app.sidebar.caption)
+
+
+# ---------- Suggestions on a word that stands in the line twice ----------
+
+_TWICE = "κοιμένη καὶ κοιμένη"
+
+
+def _proposals(start: int, *texts: str) -> tuple[Suggestion, ...]:
+    return tuple(
+        Suggestion(_LINE_ID, "κοιμένη", text, "confusion_candidate", True, start, start + 7)
+        for text in texts
+    )
+
+
+def test_the_bulk_button_leaves_a_choice_between_proposals_to_the_reviewer() -> None:
+    """It applied both proposals: the second one went to the other copy of the word."""
+    app = _app(edit_mode=False, text=_TWICE, suggestions=_proposals(0, "κειμένη", "κοιμωμένη"))
+
+    app = _click(app, "Accept all reversible")
+
+    assert not app.exception
+    assert app.session_state["ground_truth_lines"] == {}
+    assert any(c.value.startswith("Changes 0 lines.") for c in app.sidebar.caption)
+
+
+def test_a_second_click_on_one_word_does_not_change_its_other_copy() -> None:
+    app = _app(edit_mode=False, text=_TWICE, suggestions=_proposals(0, "κειμένη", "κοιμωμένη"))
+
+    app.button(key=f"a_{_LINE_ID}_0").click().run()
+
+    # The other proposal was for the same word, which is gone: nothing to offer.
+    assert f"a_{_LINE_ID}_1" not in [b.key for b in app.button]
+    assert app.session_state["ground_truth_lines"] == {_LINE_ID: "κειμένη καὶ κοιμένη"}
+
+
+def test_an_accepted_suggestion_that_lengthens_its_word_is_not_offered_again() -> None:
+    """A second click gave ``κοιμένηςς``."""
+    app = _app(edit_mode=False, text="κοιμένη καὶ", suggestions=_proposals(0, "κοιμένης"))
+
+    app.button(key=f"a_{_LINE_ID}_0").click().run()
+
+    assert app.session_state["ground_truth_lines"] == {_LINE_ID: "κοιμένης καὶ"}
+    assert f"a_{_LINE_ID}_0" not in [b.key for b in app.button]
+
+
+def test_a_suggestion_that_shortens_its_word_is_offered() -> None:
+    app = _app(edit_mode=False, text="κοιμένη καὶ", suggestions=_proposals(0, "κοιμέν"))
+
+    app.button(key=f"a_{_LINE_ID}_0").click().run()
+
+    assert app.session_state["ground_truth_lines"] == {_LINE_ID: "κοιμέν καὶ"}
+
+
+@pytest.mark.parametrize("state", ["edited", "accepted", "just typed"])
+def test_the_bulk_button_never_changes_a_line_the_reviewer_changed(state: str) -> None:
+    fix = Suggestion(_LINE_ID, "τὸν", "τὴν", "lexicon", start=4, end=7)
+    mine = "καὶ τὸν λόγον μου"
+    app = _app(
+        edit_mode=False,
+        text="καὶ τὸν λόγον",
+        suggestions=(fix,),
+        edited=mine if state == "edited" else None,
+        accepted=mine if state == "accepted" else None,
+    )
+    if state == "just typed":  # the text and the click arrive in the same run
+        app.text_area(key=f"ta_{_LINE_ID}").set_value(mine)
+
+    app = _click(app, "Accept all reversible")
+
+    store, other = "edited_lines", "ground_truth_lines"
+    if state == "accepted":
+        store, other = other, store
+    assert app.session_state[store] == {_LINE_ID: mine}
+    assert app.session_state[other] == {}
 
 
 # ---------- Opening a document: what a saved session may and may not restore ----------

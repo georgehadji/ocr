@@ -93,7 +93,7 @@ def test_line_ids_are_unique_across_pages() -> None:
 def test_a_suggestion_on_page_two_stays_on_page_two() -> None:
     document = _pipeline(pages=2, post_corrector=_SuggestEverything()).run(b"doc").value
 
-    review = build_review_document(document, [b"", b""])
+    review = build_review_document(document)
 
     assert [len(page.lines[0].suggestions) for page in review.pages] == [1, 1]
     assert review.pages[1].lines[0].suggestions[0].source_text == "text 2"
