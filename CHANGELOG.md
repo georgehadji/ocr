@@ -17,6 +17,11 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
   exit code.
 - A word inside two lines goes to the smaller one, when one line lies inside the box of a larger one.
 
+### Fixed — settings that never reached the containers
+
+- Both `docker-compose.yml` files pass on `OMNIOCR_MAX_UPLOAD_BYTES`. It was documented but ignored in a container.
+- The runbook no longer lists `OMNIOCR_CACHE_TTL`, which nothing reads.
+
 ### Fixed — images and PDF pages that were read badly or not at all
 
 - 16-bit, 12-bit and floating-point images, and images with a transparent background, are no longer read as blank pages.
