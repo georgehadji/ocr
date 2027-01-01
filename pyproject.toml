@@ -58,7 +58,7 @@ omniocr = ["data/lexicons/*.txt", "data/lexicons/*.json"]
 testpaths = ["tests"]
 addopts = "-q"
 markers = [
-    "slow: marks tests as slow (Kraken model inference, end-to-end training); run with --runslow or pytest -m slow",
+    "slow: marks tests as slow (Kraken model inference, end-to-end training); skipped unless --runslow is given",
 ]
 
 [tool.ruff]
