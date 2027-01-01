@@ -288,14 +288,15 @@ def test_both_editions_clean_up_and_pass_on_the_limit(
         from editions.cloud import tasks as module
     calls: list[object] = []
     monkeypatch.setenv("OMNIOCR_JOB_TIMEOUT_S", "1234")
+    monkeypatch.setenv("OMNIOCR_DROP_RUNNING_HEADS", "false")
     monkeypatch.setattr(module, f"create_{edition}_pipeline", lambda *args: None)
     monkeypatch.setattr(module, "start_job", lambda settings, upload: calls.append(upload))
-    monkeypatch.setattr(module, "run_job", lambda *args: calls.append(args[-1]) or {})
+    monkeypatch.setattr(module, "run_job", lambda *args: calls.extend(args[-2:]) or {})
 
     job = module.run_ocr_job if edition == "server" else module.process_ocr.run
     job("id", "in.pdf", "tenant-a")
 
-    assert calls == [Path("in.pdf"), 1234]
+    assert calls == [Path("in.pdf"), 1234, False]
 
 
 def test_an_upload_ttl_below_the_job_limit_is_reported() -> None:
