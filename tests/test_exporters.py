@@ -54,15 +54,24 @@ def test_page_xml_export_contains_coordinates_text_and_confidence() -> None:
     text_line = next(element for element in root.iter() if element.tag.endswith("TextLine"))
     coords = next(element for element in root.iter() if element.tag.endswith("Coords"))
     unicode_element = next(element for element in root.iter() if element.tag.endswith("Unicode"))
-    user_attributes = [
-        element.attrib["value"] for element in root.iter() if element.tag.endswith("UserAttribute")
-    ]
+    text_equiv = next(element for element in root.iter() if element.tag.endswith("TextEquiv"))
+    user_attributes = {
+        element.attrib["name"]: element.attrib["value"]
+        for element in root.iter()
+        if element.tag.endswith("UserAttribute")
+    }
     assert text_line.attrib["id"] == "line-1"
-    assert text_line.attrib["regionType"] == "unknown"
     assert coords.attrib["points"] == "10,20 310,20 310,60 10,60"
-    assert unicode_element.attrib["conf"] == "0.875000"
+    assert text_equiv.attrib["conf"] == "0.875000"
     assert unicode_element.text is not None
-    assert user_attributes == ["tesseract", "ell", "hash-1"]
+    assert user_attributes == {
+        "regionType": "unknown",
+        "agreement": "unknown",
+        "script": "polytonic",
+        "engine": "tesseract",
+        "model": "ell",
+        "modelHash": "hash-1",
+    }
 
 
 def _document() -> DocumentStructure:
@@ -155,10 +164,9 @@ def test_alto_export_contains_geometry_confidence_and_provenance() -> None:
     string = next(element for element in root.iter() if element.tag.endswith("String"))
     assert page.attrib["WIDTH"] == "600"
     assert text_line.attrib["HPOS"] == "10"
-    assert text_line.attrib["WC"] == "0.875000"
-    assert text_line.attrib["ENGINE"] == "tesseract"
-    assert text_line.attrib["REGION_TYPE"] == "unknown"
-    assert text_line.attrib["READING_ORDER"] == "0"
+    assert string.attrib["WC"] == "0.875000"
+    assert text_line.attrib["PROCESSINGREFS"] == "processing-1"
+    assert "REGION_TYPE-unknown" in text_line.attrib["TAGREFS"].split()
     assert string.attrib["CONTENT"] == "Ἑλληνικά & λόγος"
 
 
@@ -368,17 +376,18 @@ def test_alto_export_region_type_and_reading_order_preserved() -> None:
 
     regions = {
         elem.attrib["ID"]: {
-            "REGION_TYPE": elem.attrib.get("REGION_TYPE"),
-            "READING_ORDER": elem.attrib.get("READING_ORDER"),
+            tag.attrib["TYPE"]: tag.attrib["LABEL"]
+            for tag in root.iter()
+            if "LABEL" in tag.attrib and tag.attrib["ID"] in elem.attrib["TAGREFS"].split()
         }
         for elem in text_lines
     }
+    order = [elem.attrib["REF"] for elem in root.iter() if elem.tag.endswith("ElementRef")]
 
     assert regions["line-1"]["REGION_TYPE"] == "main"
-    assert regions["line-1"]["READING_ORDER"] == "1"
     assert regions["line-3"]["REGION_TYPE"] == "apparatus"
     assert regions["line-4"]["REGION_TYPE"] == "scholia"
-    assert regions["line-4"]["READING_ORDER"] == "4"
+    assert order == ["line-1", "line-2", "line-3", "line-4"]
 
 
 def test_page_xml_export_region_type_preserved() -> None:
@@ -395,7 +404,12 @@ def test_page_xml_export_region_type_preserved() -> None:
         and elem.attrib.get("id") in {"line-1", "line-2", "line-3", "line-4"}
     ]
 
-    regions = {elem.attrib["id"]: elem.attrib.get("regionType") for elem in text_lines}
+    regions = {
+        elem.attrib["id"]: field.attrib["value"]
+        for elem in text_lines
+        for field in elem.iter()
+        if field.attrib.get("name") == "regionType"
+    }
 
     assert regions["line-1"] == "main"
     assert regions["line-3"] == "apparatus"
@@ -568,14 +582,14 @@ def test_alto_says_in_a_comment_that_a_page_could_not_be_read() -> None:
 def test_page_export_of_one_page_is_one_xml_file() -> None:
     root = ET.fromstring(PageXmlExporter().export(_pages("α"), _CONTEXT).value)
 
-    assert [child.tag for child in root] == [f"{_PAGE_NS}Page"]
+    assert [child.tag for child in root] == [f"{_PAGE_NS}Metadata", f"{_PAGE_NS}Page"]
 
 
 def test_page_export_of_one_failed_page_holds_the_reason_and_no_empty_page() -> None:
     data = PageXmlExporter().export(DocumentStructure((_failed(1),)), _CONTEXT).value
 
     assert b"<!-- Page 1 could not be read: boom -->" in data
-    assert list(ET.fromstring(data)) == []
+    assert [child.tag for child in ET.fromstring(data)] == [f"{_PAGE_NS}Metadata"]
 
 
 def test_page_export_of_several_pages_is_a_zip_with_one_file_for_each() -> None:
