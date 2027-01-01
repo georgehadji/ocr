@@ -119,8 +119,9 @@ refrain does that too. Each edge of a page gives at most one head and one folio:
 - **Head:** the outermost line of text, when it comes back within two pages and does so on at least three pages. Two
   are enough when the facing pages have their own repeated head.
 
-A name that opens three pages in a row of a play without heads still looks like a head. So the CLI and the review UI
-list every line that they left out, and the review UI never leaves out a line that a person accepted or edited.
+A name that opens three pages in a row of a play without heads still looks like a head. Poems or sections numbered
+one per page ("1", "2", "3" at the top of pages in a row) go up with the pages, so their numbers still look like page
+numbers. So the CLI and the review UI list every line that they left out, and the review UI never leaves out a line that a person accepted or edited.
 
 **Left out of the exported file (since 2026-12-28).** `without_running_heads` runs just before export in the
 CLI, the server and cloud worker, and the review UI, in every format. Recognition and review still hold every
