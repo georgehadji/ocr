@@ -43,7 +43,7 @@
 
 - **Responsibility:** Protocol interfaces (abstract ports) defining the hexagon boundary.
 - **Type:** interface
-- **Exports:** `RawPage`, `IPageSource`, `IImageProcessor`, `IOCREngine`, `ILayoutAnalyzer`, `IRouter`, `IReconciler`, `IPostCorrector`, `ILexicon`, `IExporter`, `IJobStore`, `IEventBus`, `SetLexicon`
+- **Exports:** `RawPage`, `IPageSource`, `IImageProcessor`, `IOCREngine`, `ILayoutAnalyzer`, `IRouter`, `IReconciler`, `IPostCorrector`, `ILexicon`, `IExporter`, `IEventBus`, `SetLexicon`
 - **Internal Structure:**
   - `interfaces.py` — 12 `Protocol` classes + `EngineFamily` type alias; each method annotated with return types [VERIFIED: `class IOCREngine(Protocol): name: str; def extract(...) -> Result[...]; ...`]
   - `lexicon.py` — `SetLexicon` — in-memory `frozenset` lookup implementing `ILexicon` [VERIFIED: 19 lines, no third-party imports]
@@ -85,7 +85,6 @@
   - `resilience.py` (144 lines) — `RetryingEngine`, `CircuitBreakerEngine` (with `threading.Lock`), `CachingEngine` (TTL + LRU + `threading.Lock`)
   - `ingest.py` (53 lines) — `DocumentPageSource` (PyMuPDF page streaming)
   - `preprocess.py` (90 lines) — `GrayscaleProcessor`, `SauvolaProcessor` (OpenCV), `PassthroughProcessor`
-  - `jobs.py` (175 lines) — `InMemoryJobStore`, `SQLiteJobStore`, `RedisJobStore`
   - `config.py` (54 lines) — `Settings` frozen dataclass with `from_env()` factory
   - `security.py` (41 lines) — `validate_upload` (magic bytes, path traversal, size cap)
   - `events.py` (19 lines) — `InMemoryEventBus` (synchronous pub/sub)
@@ -165,10 +164,10 @@ graph LR
 
 ### Path 2: Server/Cloud API → Submit → Poll → Download
 
-- **Sequence:** `POST /ocr/submit` → `validate_upload(data, filename, max_bytes)` → `rq.Queue.enqueue(run_ocr_job, data)` or `celery_task.delay(data)` → worker: `run_ocr_job()` → `validate_upload` → `create_server_pipeline()` → `pipeline.run()` → `pipeline.export()` → write to `results/{job_id}.md` → `GET /ocr/status/{job_id}` → in-memory job dict → `GET /ocr/result/{job_id}` → `Response(content=path.read_bytes(), media_type="text/markdown")`
-- **State Changes:** Job metadata stored in `_jobs: dict[str, dict]` (in-memory — lost on restart). `settings.max_upload_bytes` validated pre-queue. `fit` → `DocumentStructure` → JSON checkpoint in SQLite/Redis [VERIFIED: `jobs.py:118-130`].
-- **Failure Modes:** Redis unavailable → Celery/RQ tasks fail to queue → `ImportError` guard in `main.py:79` triggers **synchronous fallback** that blocks the event loop [VERIFIED: `editions/cloud/main.py:79-98`]. `RedisJobStore.load()` bare `except: return None` silently loses checkpoints [VERIFIED: `jobs.py:171`]. Worker crash → in-memory `_jobs` dict lost → status polling returns 404.
-- **Observability Gap:** No distributed tracing across queue boundary. Job statuses in `_jobs` dict are in-memory only — no external visibility into worker state. `RedisJobStore.load()` failure produces no log [VERIFIED: `jobs.py:171` — bare `except Exception: return None`].
+- **Sequence:** `POST /ocr/submit` → `validate_upload()` on the first bytes → the upload is copied to `OMNIOCR_UPLOAD_DIR` → `IJobQueue.submit(job_id, upload, filename, tenant)`: `RqJobQueue` or `CeleryJobQueue` queues the path, not the bytes → worker: `run_ocr_job()` (RQ) or `process_ocr` (Celery) → `run_job()` → `pipeline.run()` → `pipeline.export()` → `{tenant hash}-{job_id}.md` in `OMNIOCR_RESULT_DIR`, and the upload is deleted → `GET /ocr/status/{job_id}` → `IJobQueue.status()` → `GET /ocr/result/{job_id}` [VERIFIED: `editions/common/api.py`, `editions/common/worker.py`]
+- **State Changes:** Job state lives in Redis: in the RQ job (server) or the Celery result backend (cloud). It survives a restart of the API, and any number of uvicorn workers can serve it [VERIFIED: `editions/server/queue.py`, `editions/cloud/queue.py`].
+- **Failure Modes:** Redis unavailable → `QueueError` → 503, and the stored upload is removed. A failed run raises `JobFailed`, whose text is the `reason` in the status; any other error reads as "job failed", and its details stay in the worker's log.
+- **Observability Gap:** No distributed tracing across the queue boundary. `GET /metrics` counts requests, jobs and pages (`docs/RUNBOOK.md`).
 
 ### Path 3: Kraken Fine-Tune → MLflow Tracking → Model Export
 
@@ -212,10 +211,10 @@ graph LR
 | `ModelRef` | `engine, model_name, model_hash: str, params: Tuple[str]` | `domain/models.py:65` | All engines (producers), exporters (consumers) | in-memory |
 | `EngineRun` | `engine, model_ref, model_hash, params, timestamp` | `domain/models.py:73` | All engines (producers), exporters (metadata) | in-memory |
 | `Suggestion` | `line_id, source_text, suggestion_text, reason, reversible, start, end` | `domain/models.py:82` | SuggestOnlyCorrector, `arbitration.py` (producers); review UI (consumer) | `st.session_state` (UI) |
-| `OCRBlock` | `id, text, confidence, bbox, provenance` | `domain/models.py:109` | All engines (producers); pipeline, grounding, exporters (consumers) | in-memory / checkpoint JSON |
-| `OCRLine` | `id, text, confidence, bbox, script, region_type, reading_order, blocks, provenance` | `domain/models.py:118` | KrakenLayoutAnalyzer, pipeline, reconciler, corrector (producers); exporters, review (consumers) | in-memory / checkpoint JSON |
-| `DocumentPage` | `number, width, height, lines, suggestions, failures` | `domain/models.py:137` | Pipeline (producer); exporters, review, job stores (consumers) | checkpoint JSON → SQLite / Redis / in-memory |
-| `DocumentStructure` | `pages: Tuple[DocumentPage]` | `domain/models.py:147` | Pipeline.run() (producer); exporters, review builders, job stores (consumers) | checkpoint JSON |
+| `OCRBlock` | `id, text, confidence, bbox, provenance` | `domain/models.py:109` | All engines (producers); pipeline, grounding, exporters (consumers) | in-memory |
+| `OCRLine` | `id, text, confidence, bbox, script, region_type, reading_order, blocks, provenance` | `domain/models.py:118` | KrakenLayoutAnalyzer, pipeline, reconciler, corrector (producers); exporters, review (consumers) | in-memory |
+| `DocumentPage` | `number, width, height, lines, suggestions, failures` | `domain/models.py:137` | Pipeline (producer); exporters, review (consumers) | in-memory |
+| `DocumentStructure` | `pages: Tuple[DocumentPage]` | `domain/models.py:147` | Pipeline.run() (producer); exporters, review builders (consumers) | in-memory |
 | `TenantContext` | `org_id, user_id, tier, custom_model_id` | `domain/models.py:156` | Every pipeline stage call | in-memory (passed through call chain) |
 | `PipelineEvent` | `event_type, page_number, detail, duration_ms` | `domain/models.py:99` | Pipeline (producer); InMemoryEventBus subscribers (consumer) | in-memory |
 | `ReviewLine` | `line_id, text, confidence, bbox, script, region_type, reading_order, suggestions, is_low_confidence` | `infrastructure/review.py:28` | `build_review_page` (producer); Streamlit UI (consumer) | `st.session_state` |
@@ -229,12 +228,9 @@ graph LR
 
 | Risk | Severity | Location | Evidence |
 |------|----------|----------|----------|
-| `RedisJobStore.load()` bare `except: return None` silently drops all Redis errors and corrupted data | **HIGH** | `infrastructure/jobs.py:165-172` | `try: raw = self._redis.get(...); ... except Exception: return None` — no logging, no distinction between connection errors and corrupt checkpoint |
-| Broad `except Exception` in 11 adapter files hampers root-cause diagnosis | MEDIUM | `ingest.py:39,49`, `preprocess.py:41,85`, `kraken.py:78,140`, `tesseract.py:58`, `calamari.py:95`, `vlm.py:95`, `exporters.py:271`, `jobs.py:162,171` | All `except Exception as exc: return Err(EngineError(f"..."))` — wraps correctly but masks specific error types |
+| Broad `except Exception` in adapter files hampers root-cause diagnosis | MEDIUM | `ingest.py:39,49`, `preprocess.py:41,85`, `kraken.py:78,140`, `tesseract.py:58`, `calamari.py:95`, `vlm.py:95`, `exporters.py:271` | All `except Exception as exc: return Err(EngineError(f"..."))` — wraps correctly but masks specific error types |
 | Tesseract + Kraken engine calls have no timeout | MEDIUM | `tesseract.py:51` (`pytesseract.image_to_data()`, no timeout kwarg), `kraken.py:131` (`rpred.rpred()`, no timeout) | VLM has 120s timeout, Calamari has 120s timeout — Tesseract/Kraken have none |
-| Cloud sync fallback blocks FastAPI event loop when Celery unavailable | LOW | `editions/cloud/main.py:79-98` | Commented "for development without Celery" but no production guard; results written to local `cloud_results/` directory |
 | Composition root imports `SuggestOnlyCorrector` twice (from different modules) | LOW | `composition/desktop.py:3-4` | `from application.post_correction import SuggestOnlyCorrector` (line 3) and line 4 imports it again from `application.pipeline` which re-exports it — valid but confusing |
-| `InMemoryJobStore` default (non-persistent) for desktop composition | LOW | `composition/desktop.py:42` | `InMemoryJobStore()` used as default — browser close loses all state; session persistence (Sprint 1b) mitigates via disk save |
 | `scripts/train_kraken.py` silently defaults CER to 0.0 on parse failure | LOW | `scripts/train_kraken.py:71-75` | `except (ValueError, IndexError): pass` after CER parsing — failed parse appears as perfect training result |
 
 ---
@@ -245,7 +241,6 @@ graph LR
 |----------|----------|--------------------------|-----------------|
 | Are `sequence_id` / `SegmentId` fields expected in ALTO export? | `infrastructure/exporters.py:55-106` | ALTO schema requires them / Optional | Schema validation for ALTO consumers |
 | Does `kraken.pageseg.segment()` return `category` as a string or an enum? | `infrastructure/kraken.py:89-98` | String ("main") / Enum (`RegionType.main`) | `_region_type()` handles both via `getattr/dict` — robust |
-| Is the Cloud edition designed for single-worker or multi-worker deployments? | `editions/cloud/docker-compose.yml` | Single worker scale-up via replicas / Multi-worker with Redis backend | RedisJobStore needed for multi-worker; SQLite contention otherwise |
 | Why are legacy editions preserved in `editions/legacy-*` rather than deleted? | `editions/legacy-*/` | Reference / Active fallback / Pending deletion | May confuse contributors looking for active code |
 | Truncation: `tests/` (20 test files, ~3,000 lines) not fully inventoried. Test architecture deferred. | `tests/` | n/a | Test structure is secondary to production architecture |
 
@@ -255,4 +250,4 @@ graph LR
 
 All sections re-read. Every claim in Sections 1–7 traces to a specific file:line or structural pattern in the OmniOCR codebase. Section 8 (Uncertainty Log) contains only items where evidence was genuinely absent or ambiguous. No fabricated claims. No invented modules. No hallucinated dependencies.
 
-**Architecture Score:** 9.5/10 — all layers correctly separated, 0 critical violations, 1 HIGH risk (RedisJobStore silent failure), 2 MEDIUM risks (broad excepts, missing timeouts). Post-excellence-plan fixes applied (logger injection, SetLexicon in ports, PlainTextExporter consolidation).
+**Architecture Score:** 9.5/10 — all layers correctly separated, 0 critical violations, 2 MEDIUM risks (broad excepts, missing timeouts). Post-excellence-plan fixes applied (logger injection, SetLexicon in ports, PlainTextExporter consolidation).

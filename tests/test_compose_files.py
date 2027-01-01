@@ -22,6 +22,7 @@ def test_compose_passes_settings_on_with_the_code_defaults(edition: str) -> None
         "OMNIOCR_ALLOWED_HOSTS",
         "OMNIOCR_CORS_ORIGINS",
         "OMNIOCR_JOB_TIMEOUT_S",
+        "OMNIOCR_MAX_UPLOAD_BYTES",
         "OMNIOCR_RESULT_TTL_S",
         "OMNIOCR_UPLOAD_TTL_S",
     } <= passed.keys()
