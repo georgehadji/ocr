@@ -45,7 +45,9 @@ class _Pipeline:
         self._run_error = run_error
         self._export_error = export_error
 
-    def run(self, data: bytes, context: TenantContext) -> Result[DocumentStructure, Exception]:
+    def run(
+        self, data: bytes, context: TenantContext, keep_going: object = None
+    ) -> Result[DocumentStructure, Exception]:
         if self._run_error is not None:
             return Err(self._run_error)
         return Ok(DocumentStructure(pages=self._pages))
