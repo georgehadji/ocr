@@ -59,8 +59,8 @@ class AgreementTier(str, Enum):
     mush — whereas independent readers disagreeing is direct evidence that a
     line is hard.
 
-    Used to order the review queue and exported as an attribute in ALTO and
-    PAGE, because an archival consumer should be able to see how contested a
+    Used to order the review queue and exported in ALTO and PAGE,
+    because an archival consumer should be able to see how contested a
     line was.
 
     **Never gate export on this.** A `SPLIT` line exports its text, flagged.

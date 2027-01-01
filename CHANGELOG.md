@@ -8,6 +8,37 @@ release is listed under `[0.2.0]`; add new changes under `[Unreleased]`.
 
 ## [Unreleased]
 
+### Changed — ALTO and PAGE files pass their official schemas
+
+The exports now pass ALTO 4.4 and PAGE 2019-07-15. No information is lost, but fields that the schemas do not allow have
+a new place. The recognized text, the boxes and the line IDs are as before.
+
+| ALTO, before | ALTO, now |
+|---|---|
+| `TextLine/@ENGINE` | `Description/Processing/processingSoftware/softwareName`, in the entry that `TextLine/@PROCESSINGREFS` names |
+| `TextLine/@MODEL`, `@MODEL_HASH` | the lines `model=` and `modelHash=` of `processingStepSettings` in the same entry |
+| `TextLine/@REGION_TYPE` | `Tags/LayoutTag` with `TYPE="REGION_TYPE"`; the value is `LABEL`. `TextLine/@TAGREFS` names it |
+| `TextLine/@AGREEMENT`, `@SCRIPT` | `Tags/OtherTag` with `TYPE="AGREEMENT"` or `"SCRIPT"`, in the same way |
+| `TextLine/@READING_ORDER` | the position of the line's `ElementRef` in `ReadingOrder`, which has one `OrderedGroup` for each page. Equal numbers keep the order of the file |
+| `TextLine/@WC` | `String/@WC`, which already held the same value |
+| `Description/OCRProcessing`, always empty | removed; `Description/MeasurementUnit` is new and says `pixel` |
+
+| PAGE, before | PAGE, now |
+|---|---|
+| `TextLine/@regionType`, `@agreement` | `TextLine/UserDefined/UserAttribute` with that `name`, beside `engine`, `model` and `modelHash` |
+| `Unicode/@script` | `UserAttribute` with `name="script"` |
+| `Unicode/@conf` | `TextEquiv/@conf` |
+| `UserDefined` before `TextEquiv` | `UserDefined` after `TextEquiv` |
+| not written | `TextLine/@index` is the reading order, and `TextRegion/Coords` is the outline of the lines |
+| not written | `Metadata`, which PAGE requires |
+
+- The two dates in the PAGE `Metadata` are those of the last engine run recorded for the page. Two runs over the same
+  input therefore give PAGE files with other dates. A page with no recorded date, such as a blank one, has the
+  placeholder 1970-01-01, and `Comments` says so.
+- A blank page has no `TextRegion` in PAGE.
+- One case is still not valid PAGE: a document of one page that could not be read. PAGE requires a `Page`, and an empty
+  one would look like a blank page. The file holds the reason in a comment.
+
 ### Changed — exporters
 
 - **The PAGE export of a document with several pages is now a ZIP archive**, because a PAGE file describes one page.

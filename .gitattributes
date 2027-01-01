@@ -15,3 +15,7 @@ tests/corpus/*.txt -text
 # attributes file made LFS work, so a fresh clone (CI, Docker) kept the 130-byte
 # pointer files instead of the models.
 models/*.mlmodel filter=lfs diff=lfs merge=lfs -text
+
+# Official schemas, kept byte for byte as published.
+tests/schemas/*.xsd -text
+tests/schemas/LICENSE-PAGE.txt -text

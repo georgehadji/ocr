@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -11,7 +12,9 @@ from omniocr.domain.errors import ExportError
 from omniocr.domain.models import (
     DocumentPage,
     DocumentStructure,
+    EngineRun,
     FailureKind,
+    OCRLine,
     PageWarning,
     ParagraphRole,
     TenantContext,
@@ -109,25 +112,24 @@ class MarkdownExporter(IExporter):
 
 
 class AltoXmlExporter(IExporter):
-    """Export positional OCR as ALTO XML with confidence and provenance metadata."""
+    """Export positional OCR as ALTO 4.4 with confidence and provenance metadata.
+
+    What ALTO has no field for is a tag, and the engine of a line is a
+    ``Processing`` entry. A line refers to both by ID.
+    """
 
     def export(
         self, document: DocumentStructure, context: TenantContext
     ) -> Result[bytes, ExportError]:
         try:
-            root = ET.Element(
-                "alto",
-                {
-                    "xmlns": "http://www.loc.gov/standards/alto/ns-v4#",
-                    "xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
-                },
-            )
+            root = ET.Element("alto", {"xmlns": "http://www.loc.gov/standards/alto/ns-v4#"})
             description = ET.SubElement(root, "Description")
-            ET.SubElement(
-                description,
-                "OCRProcessing",
-                {"ID": "omniocr", "PROCESSINGDateTime": ""},
-            )
+            ET.SubElement(description, "MeasurementUnit").text = "pixel"
+            lines = [line for page in document.pages for line in page.lines]
+            engines = _add_processing(description, lines)
+            if lines:
+                _add_tags(root, lines)
+                _add_reading_order(root, document)
             layout = ET.SubElement(root, "Layout")
             for page in document.pages:
                 alto_page = ET.SubElement(
@@ -158,29 +160,14 @@ class AltoXmlExporter(IExporter):
                 for line in page.lines:
                     attrs = {
                         "ID": line.id,
+                        "TAGREFS": " ".join(tag_id for tag_id, *_ in _tags(line)),
                         "HPOS": str(line.bbox.x),
                         "VPOS": str(line.bbox.y),
                         "WIDTH": str(line.bbox.w),
                         "HEIGHT": str(line.bbox.h),
-                        "WC": f"{line.confidence.value / 100:.6f}",
-                        "SCRIPT": line.script.value,
-                        "REGION_TYPE": line.region_type.value,
-                        "READING_ORDER": str(line.reading_order),
-                        # ENHANCEMENT_PLAN A5. An archival consumer should be
-                        # able to see how contested a line was — engines
-                        # disagreeing is better evidence than any engine's
-                        # self-reported confidence. Recorded, never acted on:
-                        # a SPLIT line exports its full text like any other.
-                        "AGREEMENT": line.agreement.value,
                     }
                     if line.provenance is not None:
-                        attrs.update(
-                            {
-                                "ENGINE": line.provenance.engine,
-                                "MODEL": line.provenance.model_ref.model_name,
-                                "MODEL_HASH": line.provenance.model_hash,
-                            }
-                        )
+                        attrs["PROCESSINGREFS"] = engines[_engine_key(line.provenance)]
                     text_line = ET.SubElement(block, "TextLine", attrs)
                     ET.SubElement(
                         text_line,
@@ -194,6 +181,62 @@ class AltoXmlExporter(IExporter):
             return Ok(ET.tostring(root, encoding="utf-8", xml_declaration=True))
         except (TypeError, ValueError, ET.ParseError) as exc:
             return Err(ExportError(f"ALTO export failed: {exc}"))
+
+
+def _engine_key(run: EngineRun) -> tuple[str, str, str]:
+    return run.engine, run.model_ref.model_name, run.model_hash
+
+
+def _add_processing(
+    description: ET.Element, lines: list[OCRLine]
+) -> dict[tuple[str, str, str], str]:
+    """One ``Processing`` entry for each engine and model, and the ID of each."""
+    ids: dict[tuple[str, str, str], str] = {}
+    for line in lines:
+        if line.provenance is None or _engine_key(line.provenance) in ids:
+            continue
+        key = _engine_key(line.provenance)
+        ids[key] = f"processing-{len(ids) + 1}"
+        engine, model, model_hash = key
+        entry = ET.SubElement(description, "Processing", {"ID": ids[key]})
+        settings = ET.SubElement(entry, "processingStepSettings")
+        settings.text = xml_safe(f"model={model}\nmodelHash={model_hash}")
+        software = ET.SubElement(entry, "processingSoftware")
+        ET.SubElement(software, "softwareName").text = xml_safe(engine)
+    return ids
+
+
+def _tags(line: OCRLine) -> list[tuple[str, str, str, str]]:
+    """ID, element, TYPE and LABEL of each tag of ``line``.
+
+    AGREEMENT (ENHANCEMENT_PLAN A5) shows an archival consumer how contested a
+    line was: engines disagreeing is better evidence than any engine's
+    self-reported confidence. Recorded, never acted on: a SPLIT line exports
+    its full text like any other.
+    """
+    fields = (
+        ("LayoutTag", "REGION_TYPE", line.region_type.value),
+        ("OtherTag", "AGREEMENT", line.agreement.value),
+        ("OtherTag", "SCRIPT", line.script.value),
+    )
+    return [(f"{kind}-{value}", element, kind, value) for element, kind, value in fields]
+
+
+def _add_tags(root: ET.Element, lines: list[OCRLine]) -> None:
+    tags = ET.SubElement(root, "Tags")
+    for tag_id, element, kind, label in dict.fromkeys(tag for line in lines for tag in _tags(line)):
+        ET.SubElement(tags, element, {"ID": tag_id, "TYPE": kind, "LABEL": label})
+
+
+def _add_reading_order(root: ET.Element, document: DocumentStructure) -> None:
+    """The lines of each page by ``reading_order``; equal numbers keep the file's order."""
+    whole = ET.SubElement(ET.SubElement(root, "ReadingOrder"), "OrderedGroup", {"ID": "order"})
+    for page in document.pages:
+        if not page.lines:
+            continue
+        group = ET.SubElement(whole, "OrderedGroup", {"ID": f"order-{page.number}"})
+        for line in sorted(page.lines, key=lambda line: line.reading_order):
+            ET.SubElement(group, "ElementRef", {"ID": f"{line.id}-order", "REF": line.id})
 
 
 class PageXmlExporter(IExporter):
@@ -242,6 +285,36 @@ def _add_entry(archive: ZipFile, name: str, content: bytes) -> None:
     archive.writestr(entry, content)
 
 
+def _add_metadata(root: ET.Element, page: DocumentPage) -> None:
+    """PAGE requires two dates: those of the last engine run, or a marked placeholder."""
+    dates = []
+    for line in page.lines:
+        try:
+            date = datetime.fromisoformat(line.provenance.timestamp if line.provenance else "")
+        except ValueError:
+            continue
+        # PAGE wants UTC, and the engines record it.
+        dates.append(date.replace(tzinfo=date.tzinfo or timezone.utc).astimezone(timezone.utc))
+    if dates:
+        recorded = max(dates)
+        comment = "The dates are those of the last engine run recorded for this page."
+    else:
+        recorded = datetime(1970, 1, 1, tzinfo=timezone.utc)
+        comment = "No date was recorded for this page. 1970-01-01 is a placeholder."
+    metadata = ET.SubElement(root, "Metadata")
+    for name, text in (
+        ("Creator", "OmniOCR"),
+        ("Created", recorded.isoformat()),
+        ("LastChange", recorded.isoformat()),
+        ("Comments", comment),
+    ):
+        ET.SubElement(metadata, name).text = text
+
+
+def _points(left: int, top: int, right: int, bottom: int) -> dict[str, str]:
+    return {"points": f"{left},{top} {right},{top} {right},{bottom} {left},{bottom}"}
+
+
 def _page_xml(page: DocumentPage) -> bytes:
     """One PAGE file. A page that failed has no ``Page`` element, only the reason."""
     root = ET.Element(
@@ -249,6 +322,7 @@ def _page_xml(page: DocumentPage) -> bytes:
         {"xmlns": "http://schema.primaresearch.org/PAGE/gts/pagecontent/2019-07-15"},
     )
     root.extend(ET.Comment(text) for text in _comments(page))
+    _add_metadata(root, page)
     if not _unread(page):
         page_element = ET.SubElement(
             root,
@@ -259,55 +333,43 @@ def _page_xml(page: DocumentPage) -> bytes:
                 "imageFilename": f"page-{page.number}",
             },
         )
-        text_region = ET.SubElement(page_element, "TextRegion", {"id": f"region-{page.number}"})
-        for line in page.lines:
-            points = (
-                f"{line.bbox.x},{line.bbox.y} "
-                f"{line.bbox.right},{line.bbox.y} "
-                f"{line.bbox.right},{line.bbox.bottom} "
-                f"{line.bbox.x},{line.bbox.bottom}"
-            )
-            text_line = ET.SubElement(
-                text_region,
-                "TextLine",
-                {
-                    "id": line.id,
-                    "regionType": line.region_type.value,
-                    "agreement": line.agreement.value,
-                },
-            )
-            ET.SubElement(text_line, "Coords", {"points": points})
-            if line.provenance is not None:
-                user_defined = ET.SubElement(text_line, "UserDefined")
-                ET.SubElement(
-                    user_defined,
-                    "UserAttribute",
-                    {"name": "engine", "value": line.provenance.engine},
-                )
-                ET.SubElement(
-                    user_defined,
-                    "UserAttribute",
-                    {
-                        "name": "model",
-                        "value": line.provenance.model_ref.model_name,
-                    },
-                )
-                ET.SubElement(
-                    user_defined,
-                    "UserAttribute",
-                    {"name": "modelHash", "value": line.provenance.model_hash},
-                )
-            unicode_element = ET.SubElement(text_line, "TextEquiv")
-            ET.SubElement(
-                unicode_element,
-                "Unicode",
-                {
-                    "conf": f"{line.confidence.value / 100:.6f}",
-                    "script": line.script.value,
-                },
-            ).text = xml_safe(line.text)
+        if page.lines:
+            _add_text_region(page_element, page)
     data: bytes = ET.tostring(root, encoding="utf-8", xml_declaration=True)
     return data
+
+
+def _add_text_region(page_element: ET.Element, page: DocumentPage) -> None:
+    text_region = ET.SubElement(page_element, "TextRegion", {"id": f"region-{page.number}"})
+    boxes = [line.bbox for line in page.lines]
+    outline = _points(
+        min(box.x for box in boxes),
+        min(box.y for box in boxes),
+        max(box.right for box in boxes),
+        max(box.bottom for box in boxes),
+    )
+    ET.SubElement(text_region, "Coords", outline)
+    for line in page.lines:
+        text_line = ET.SubElement(
+            text_region, "TextLine", {"id": line.id, "index": str(line.reading_order)}
+        )
+        box = line.bbox
+        ET.SubElement(text_line, "Coords", _points(box.x, box.y, box.right, box.bottom))
+        text_equiv = ET.SubElement(
+            text_line, "TextEquiv", {"conf": f"{line.confidence.value / 100:.6f}"}
+        )
+        ET.SubElement(text_equiv, "Unicode").text = xml_safe(line.text)
+        fields = {
+            "regionType": line.region_type.value,
+            "agreement": line.agreement.value,
+            "script": line.script.value,
+        }
+        if line.provenance is not None:
+            engine, model, model_hash = _engine_key(line.provenance)
+            fields |= {"engine": engine, "model": model, "modelHash": model_hash}
+        user_defined = ET.SubElement(text_line, "UserDefined")
+        for name, value in fields.items():
+            ET.SubElement(user_defined, "UserAttribute", {"name": name, "value": xml_safe(value)})
 
 
 class SearchablePdfExporter(IExporter):
