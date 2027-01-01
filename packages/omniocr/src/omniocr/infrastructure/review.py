@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import html
 import re
+from collections import Counter
 from collections.abc import Callable, Container, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -464,13 +465,54 @@ def review_phase(
 
 
 @dataclass(frozen=True, slots=True)
-class SessionData:
-    """What a saved session file restores. Every field has a safe default."""
+class LineAnchor:
+    """What a reviewed line looked like when it was saved.
 
-    ground_truth_lines: dict[str, str]
-    edited_lines: dict[str, str]
-    committed_lines: dict[str, str]
-    current_page: int
+    A line id is a position, and it shifts when line cutting changes. The OCR
+    text and the box say which line the reviewer meant.
+    """
+
+    page: int
+    text: str
+    bbox: BBox
+    repeated: bool  # the page had this OCR text on more than one line
+
+
+@dataclass(frozen=True, slots=True)
+class SavedLine:
+    """Everything saved for one line. ``anchor`` is None in files from before anchors."""
+
+    line_id: str
+    accepted: str | None = None
+    edited: str | None = None
+    committed: str | None = None
+    anchor: LineAnchor | None = None
+
+    @property
+    def text(self) -> str | None:
+        """The reviewer's text; None when only an earlier commit is on record."""
+        return self.accepted if self.accepted is not None else self.edited
+
+    @property
+    def page(self) -> int | None:
+        """The page it was saved on, from the id in older files."""
+        if self.anchor is not None:
+            return self.anchor.page
+        scoped = re.match(r"p(\d+)-", self.line_id)
+        return int(scoped[1]) if scoped else None
+
+
+@dataclass(frozen=True, slots=True)
+class SessionData:
+    """What a saved session file holds. Every field has a safe default."""
+
+    ground_truth_lines: dict[str, str] = field(default_factory=dict)
+    edited_lines: dict[str, str] = field(default_factory=dict)
+    committed_lines: dict[str, str] = field(default_factory=dict)
+    current_page: int = 0
+    anchors: dict[str, LineAnchor] = field(default_factory=dict)
+    # Saved work that fits no line of the document. Shown, never applied.
+    unmatched: Tuple[SavedLine, ...] = ()
 
 
 def _text_map(value: object) -> dict[str, str]:
@@ -479,11 +521,150 @@ def _text_map(value: object) -> dict[str, str]:
     return {k: v for k, v in value.items() if isinstance(k, str) and isinstance(v, str)}
 
 
+def _read_anchor(value: object) -> LineAnchor | None:
+    """The anchor, or None: without one a line is unmatched, never misplaced."""
+    if not isinstance(value, dict):
+        return None
+    page, text, box = value.get("page"), value.get("text"), value.get("box")
+    if not isinstance(page, int) or not isinstance(text, str) or not isinstance(box, list):
+        return None
+    if len(box) != 4 or not all(isinstance(edge, int) for edge in box):
+        return None
+    try:
+        return LineAnchor(page, text, BBox(*box), repeated=value.get("repeated") is not False)
+    except ValueError:
+        return None
+
+
+def _anchor_record(anchor: LineAnchor) -> dict[str, object]:
+    box = anchor.bbox
+    return {
+        "page": anchor.page,
+        "text": anchor.text,
+        "box": [box.x, box.y, box.w, box.h],
+        "repeated": anchor.repeated,
+    }
+
+
+def _read_saved_line(value: object) -> SavedLine | None:
+    if not isinstance(value, dict) or not isinstance(value.get("line_id"), str):
+        return None
+    texts = _text_map(value)
+    return SavedLine(
+        line_id=texts["line_id"],
+        accepted=texts.get("accepted"),
+        edited=texts.get("edited"),
+        committed=texts.get("committed"),
+        anchor=_read_anchor(value.get("anchor")),
+    )
+
+
+def _saved_line_record(line: SavedLine) -> dict[str, object]:
+    return {
+        "line_id": line.line_id,
+        "accepted": line.accepted,
+        "edited": line.edited,
+        "committed": line.committed,
+        "anchor": _anchor_record(line.anchor) if line.anchor is not None else None,
+    }
+
+
+def session_record(session: SessionData) -> dict[str, object]:
+    """``session`` as the JSON object ``read_session`` reads back. Keys are only ever added."""
+    return {
+        "version": 2,
+        "current_page": session.current_page,
+        "ground_truth_lines": session.ground_truth_lines,
+        "edited_lines": session.edited_lines,
+        "committed_lines": session.committed_lines,
+        "lines": {line_id: _anchor_record(a) for line_id, a in session.anchors.items()},
+        "unmatched": [_saved_line_record(line) for line in session.unmatched],
+    }
+
+
+def line_anchors(document: ReviewDocument, line_ids: Container[str]) -> dict[str, LineAnchor]:
+    """The anchor of each line of ``document`` in ``line_ids``."""
+    anchors: dict[str, LineAnchor] = {}
+    for page in document.pages:
+        count = Counter(line.text for line in page.lines)
+        for line in page.lines:
+            if line.line_id in line_ids:
+                anchors[line.line_id] = LineAnchor(
+                    page.number, line.text, line.bbox, repeated=count[line.text] > 1
+                )
+    return anchors
+
+
+def _same_place(first: BBox, second: BBox) -> bool:
+    """Whether two boxes share a column and over half the height of the flatter one.
+
+    Stacked lines graze each other over accents and descenders, so touching is
+    not enough.
+    """
+    wide = min(first.right, second.right) - max(first.x, second.x)
+    high = min(first.bottom, second.bottom) - max(first.y, second.y)
+    return wide > 0 and high > 0.5 * min(first.h, second.h)
+
+
+def _find_line(saved: SavedLine, lines: Sequence[ReviewLine]) -> ReviewLine | None:
+    """The one line of its page that ``saved`` belongs to, or None when that is not certain."""
+    anchor = saved.anchor
+    if anchor is None:
+        return None
+    found = [line for line in lines if line.text == anchor.text]
+    if anchor.repeated or len(found) > 1:
+        # The text does not tell these lines apart; only the place on the page does.
+        found = [line for line in found if _same_place(line.bbox, anchor.bbox)]
+    if len(found) > 1:
+        found = [line for line in found if line.line_id == saved.line_id]
+    return found[0] if found else None
+
+
+def match_session(saved: SessionData, document: ReviewDocument) -> SessionData:
+    """``saved`` with each entry on the line it was made for, whatever its id is now.
+
+    An entry whose line cannot be found for certain goes to ``unmatched``, for
+    the reviewer to place. Entries unmatched before are tried again: a page that
+    failed once may be read this time.
+    """
+    entries = [
+        SavedLine(
+            line_id,
+            accepted=saved.ground_truth_lines.get(line_id),
+            edited=saved.edited_lines.get(line_id),
+            committed=saved.committed_lines.get(line_id),
+            anchor=saved.anchors.get(line_id),
+        )
+        for line_id in {**saved.ground_truth_lines, **saved.edited_lines, **saved.committed_lines}
+    ]
+    lines = {page.number: page.lines for page in document.pages}
+    placed: dict[str, SavedLine] = {}
+    unmatched: list[SavedLine] = []
+    for entry in (*entries, *saved.unmatched):
+        line = _find_line(entry, lines.get(entry.page or 0, ()))
+        if line is None or line.line_id in placed:
+            unmatched.append(entry)
+        else:
+            placed[line.line_id] = entry
+    return SessionData(
+        ground_truth_lines={k: e.accepted for k, e in placed.items() if e.accepted is not None},
+        edited_lines={k: e.edited for k, e in placed.items() if e.edited is not None},
+        committed_lines={k: e.committed for k, e in placed.items() if e.committed is not None},
+        # A restored page may no longer exist.
+        current_page=min(saved.current_page, max(len(document.pages) - 1, 0)),
+        anchors=line_anchors(document, placed),
+        unmatched=tuple(unmatched),
+    )
+
+
 def read_session(session: Mapping[str, object]) -> SessionData:
     """Read a session file's contents, tolerating a missing or malformed key.
 
-    Older files lack ``committed_lines``; a hand-edited one may lack any key.
+    Older files lack ``committed_lines``, ``lines`` and ``unmatched``; a
+    hand-edited one may lack any key.
     """
+    anchors = session.get("lines")
+    unmatched = session.get("unmatched")
     page = session.get("current_page")
     return SessionData(
         ground_truth_lines=_text_map(session.get("ground_truth_lines")),
@@ -492,6 +673,16 @@ def read_session(session: Mapping[str, object]) -> SessionData:
         current_page=page
         if isinstance(page, int) and not isinstance(page, bool) and page >= 0
         else 0,
+        anchors={
+            line_id: anchor
+            for line_id, value in (anchors.items() if isinstance(anchors, dict) else ())
+            if (anchor := _read_anchor(value)) is not None
+        },
+        unmatched=tuple(
+            line
+            for value in (unmatched if isinstance(unmatched, list) else ())
+            if (line := _read_saved_line(value)) is not None
+        ),
     )
 
 
@@ -541,11 +732,13 @@ def page_images(document: bytes, dpi: int = 150) -> list[bytes]:
 
 
 __all__ = [
+    "LineAnchor",
     "REVIEW_TRANSITIONS",
     "ReviewDocument",
     "ReviewLine",
     "ReviewPage",
     "ReviewPhase",
+    "SavedLine",
     "SessionData",
     "UndoEntry",
     "UndoLog",
@@ -556,7 +749,9 @@ __all__ = [
     "changed_words_html",
     "confidence_style",
     "group_suggestions_by_reason",
+    "line_anchors",
     "line_view_html",
+    "match_session",
     "page_images",
     "pages_without_answers",
     "pending_commit",
@@ -565,4 +760,5 @@ __all__ = [
     "review_line_to_correction",
     "review_phase",
     "scaled_box",
+    "session_record",
 ]

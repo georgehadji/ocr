@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,6 +27,7 @@ from omniocr.domain.errors import TrainingError
 from omniocr.domain.models import ModelRef, Script
 from omniocr.domain.result import Err, Ok, Result
 from omniocr.domain.training import EvaluationReport, PromotedModel
+from omniocr.infrastructure.atomic_write import write_atomic
 from omniocr.infrastructure.models import sha256_file
 from omniocr.ports.interfaces import IModelRegistry
 
@@ -72,10 +72,10 @@ class FileModelRegistry(IModelRegistry):
                     "registered_at": datetime.now(timezone.utc).isoformat(),
                 }
             )
-            # Write beside the index, then swap: a crash must not leave a torn index.
-            partial = self._index.with_name(INDEX_FILENAME + ".part")
-            partial.write_text(json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
-            os.replace(partial, self._index)
+            # A crash must not leave a torn index.
+            write_atomic(
+                self._index, json.dumps(records, ensure_ascii=False, indent=2).encode("utf-8")
+            )
         except OSError as exc:
             return Err(TrainingError(f"could not record the promoted model: {exc}"))
         return Ok(None)

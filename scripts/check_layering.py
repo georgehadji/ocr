@@ -58,6 +58,7 @@ ALLOWED_IN_EDITIONS = (
     "omniocr.infrastructure.prometheus_metrics",
     "omniocr.infrastructure.review",
     "omniocr.infrastructure.security",
+    "omniocr.infrastructure.session_store",
 )
 
 

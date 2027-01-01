@@ -12,10 +12,8 @@ Keyboard shortcuts:
 
 from __future__ import annotations
 
-import hashlib
 import html
 import io
-import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NoReturn
@@ -39,8 +37,10 @@ from omniocr.domain.models import (
     Script,
     TenantContext,
     apply_suggestions,
+    document_id,
 )
-from omniocr.domain.result import Err
+from omniocr.domain.errors import SessionStoreError
+from omniocr.domain.result import Err, Result
 from omniocr.infrastructure.config import Settings
 from omniocr.infrastructure.corrections_store import SqliteCorrectionStore
 from omniocr.infrastructure.exporters import MarkdownExporter
@@ -50,21 +50,25 @@ from omniocr.infrastructure.review import (
     ReviewLine,
     ReviewPage,
     ReviewPhase,
+    SavedLine,
+    SessionData,
     UndoLog,
     agreed_changes,
     build_review_document,
     changed_words_html,
     group_suggestions_by_reason,
+    line_anchors,
     line_view_html,
+    match_session,
     page_images,
     pages_without_answers,
     pending_commit,
     persist_reviewed_lines,
-    read_session,
     review_phase,
     reviewed_document,
     scaled_box,
 )
+from omniocr.infrastructure.session_store import SessionStore
 
 # Initialize structured logging for the edition.
 configure_logging("omniocr-review")
@@ -192,36 +196,36 @@ def _reviewer_id() -> str:
         return "unknown"
 
 
-def _file_hash(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()[:16]
-
-
-def _save_session(file_name: str, file_data: bytes) -> None:
-    """Persist ground truth and edits to ~/.omniocr/sessions/{hash}.json."""
-    SESSION_DIR.mkdir(parents=True, exist_ok=True)
-    fhash = _file_hash(file_data)
-    session = {
-        "file_hash": fhash,
-        "file_name": file_name,
-        "current_page": st.session_state.current_page,
-        "ground_truth_lines": dict(st.session_state.ground_truth_lines),
-        "edited_lines": dict(st.session_state.edited_lines),
-        "committed_lines": dict(st.session_state.committed_lines),
-    }
-    (SESSION_DIR / f"{fhash}.json").write_text(
-        json.dumps(session, ensure_ascii=False, indent=2), encoding="utf-8"
+def _save_session(file_name: str, file_data: bytes) -> Result[None, SessionStoreError]:
+    """Persist the review to ~/.omniocr/sessions/{document id}.json."""
+    state = st.session_state
+    reviewed = {**state.ground_truth_lines, **state.edited_lines, **state.committed_lines}
+    session = SessionData(
+        ground_truth_lines=dict(state.ground_truth_lines),
+        edited_lines=dict(state.edited_lines),
+        committed_lines=dict(state.committed_lines),
+        current_page=state.current_page,
+        anchors=line_anchors(state.review_document, reviewed),
+        unmatched=state.unmatched_lines,
     )
+    saved = SessionStore(SESSION_DIR).save(document_id(file_data), file_name, session)
+    if not isinstance(saved, Err):
+        state.dirty = False
+    return saved
 
 
-def _load_session(file_data: bytes) -> dict[str, Any] | None:
-    """Load a saved session for the given file, or None."""
-    SESSION_DIR.mkdir(parents=True, exist_ok=True)
-    fhash = _file_hash(file_data)
-    path = SESSION_DIR / f"{fhash}.json"
-    if path.is_file():
-        loaded: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
-        return loaded
-    return None
+def _start_review(session: SessionData) -> None:
+    """Replace the whole review state, so nothing of an earlier document remains."""
+    state = st.session_state
+    state.ground_truth_lines = session.ground_truth_lines
+    state.edited_lines = session.edited_lines
+    state.committed_lines = session.committed_lines
+    state.current_page = session.current_page
+    state.unmatched_lines = session.unmatched
+    state.undo_log = UndoLog()
+    state.placements = {}
+    state.decoded_images = {}
+    state.dirty = False
 
 
 # ---------- Session state ----------
@@ -240,6 +244,9 @@ _DEFAULTS: list[tuple[str, Any]] = [
     ("confirm_new", False),  # "New session" is waiting for the reviewer to confirm
     ("decoded_images", {}),  # page_number → PIL.Image cache for fast navigation
     ("undo_log", UndoLog()),
+    ("unmatched_lines", ()),  # saved work that fits no line, until the reviewer places it
+    ("placements", {}),  # length of the undo log before a placement → the placed SavedLine
+    ("session_warning", ""),  # an unreadable session file was set aside
 ]
 
 for key, default in _DEFAULTS:
@@ -459,6 +466,75 @@ def _render_line_view(page: ReviewPage, line: ReviewLine, display: str) -> None:
     st.caption(f"{line.script} · {line.region_type} · #{line.reading_order}")
 
 
+def _place(index: int, line: ReviewLine) -> None:
+    """Give the saved text ``unmatched_lines[index]`` to ``line``, as undoable as any edit."""
+    state = st.session_state
+    entry: SavedLine = state.unmatched_lines[index]
+    logged = len(state.undo_log)
+    if entry.accepted is not None:
+        _accept(line, entry.accepted)
+    elif entry.edited is not None:
+        _commit_edit(line, entry.edited)
+        _forget_widgets(line.line_id)
+    if entry.committed is not None:
+        state.committed_lines[line.line_id] = entry.committed
+    if len(state.undo_log) != logged:
+        state.placements[logged] = entry
+    _drop_unmatched(index)
+
+
+def _drop_unmatched(index: int) -> None:
+    lines = st.session_state.unmatched_lines
+    st.session_state.unmatched_lines = lines[:index] + lines[index + 1 :]
+    st.session_state.dirty = True
+
+
+def _render_unmatched(page: ReviewPage, page_numbers: set[int]) -> None:
+    """Saved work for this page that fits none of its lines, for the reviewer to place.
+
+    Work whose page is unknown is shown on every page.
+    """
+    saved_lines: tuple[SavedLine, ...] = st.session_state.unmatched_lines
+    here = [
+        (index, entry)
+        for index, entry in enumerate(saved_lines)
+        if entry.text is not None and (entry.page == page.number or entry.page not in page_numbers)
+    ]
+    if not here:
+        return
+    with st.expander(f"📌 Saved corrections without a place ({len(here)})", expanded=True):
+        st.caption(
+            "The lines of this page are no longer the ones these corrections were made on, or "
+            "the session is from an older version. Nothing here is applied, exported or "
+            "committed until you place it. Saving the session keeps it."
+        )
+        ids = [line.line_id for line in page.lines]
+        choices = [f"{n}: {_final_text(line)}" for n, line in enumerate(page.lines, start=1)]
+        for index, entry in here:
+            # The count is in the keys: an entry's index shifts when another one goes.
+            key = f"{len(saved_lines)}_{index}"
+            ocr_text = entry.anchor.text if entry.anchor is not None else "not recorded"
+            st.text(f"Page {entry.page or 'unknown'}, {entry.line_id}")
+            st.text(f"OCR text: {ocr_text}\nYour text: {entry.text}")
+            if choices:
+                # The id is a hint only where nothing better was saved.
+                hint = ids.index(entry.line_id) if entry.line_id in ids else None
+                choice = st.selectbox(
+                    "Line",
+                    choices,
+                    index=hint if entry.anchor is None else None,
+                    placeholder="Choose the line this belongs to",
+                    key=f"un_line_{key}",
+                )
+                use = st.button("Use on this line", key=f"un_place_{key}", disabled=choice is None)
+                if use and choice is not None:
+                    _place(index, page.lines[choices.index(choice)])
+                    st.rerun()
+            if st.button("Discard", key=f"un_drop_{key}"):
+                _drop_unmatched(index)
+                st.rerun()
+
+
 # ---------- Sidebar ----------
 
 st.sidebar.title("OmniOCR Review")
@@ -539,15 +615,20 @@ if uploaded_file is not None and phase is ReviewPhase.OCR_RUNNING:
     st.session_state.file_bytes = pdf_bytes
     st.session_state.file_name = file_name
 
-    # Check for saved session
-    session = _load_session(pdf_bytes)
-    if session:
-        restored = read_session(session)
-        st.session_state.ground_truth_lines = restored.ground_truth_lines
-        st.session_state.edited_lines = restored.edited_lines
-        st.session_state.committed_lines = restored.committed_lines
-        st.session_state.current_page = restored.current_page
-        st.sidebar.success(f"Restored session with {len(restored.ground_truth_lines)} corrections")
+    # Empty until the document is there to match a saved session against. If
+    # recognition fails, the next upload starts clean.
+    _start_review(SessionData())
+    st.session_state.session_warning = ""
+    loaded = SessionStore(SESSION_DIR).load(document_id(pdf_bytes))
+    session: SessionData | None = None
+    if isinstance(loaded, Err):
+        if loaded.error.set_aside is None:
+            _fail_ocr(str(loaded.error))  # going on would end in a save over that file
+        st.session_state.session_warning = str(loaded.error)
+    else:
+        session = loaded.value
+    if session is not None:
+        st.sidebar.success(f"Found a session with {len(session.ground_truth_lines)} corrections")
 
     # Any failure becomes a state the reviewer can see and retry. Left to raise,
     # the next rerun would start the whole run again with no word of why it stopped.
@@ -604,11 +685,9 @@ if uploaded_file is not None and phase is ReviewPhase.OCR_RUNNING:
             # Build review document from pipeline output
             doc_struct = DocumentStructure(pages=tuple(pages))
             review_doc = build_review_document(doc_struct, page_images(pdf_bytes))
+            if session is not None:
+                _start_review(match_session(session, review_doc))
             st.session_state.review_document = review_doc
-            # A restored page may no longer exist (file re-exported shorter).
-            st.session_state.current_page = min(
-                st.session_state.current_page, max(len(review_doc.pages) - 1, 0)
-            )
             progress.empty()
             st.rerun()
     except Exception as exc:
@@ -629,6 +708,16 @@ if st.session_state.review_document is not None:
     failed_pages = sum(1 for p in doc.pages if p.failures)
     if failed_pages:
         st.sidebar.caption(f"⚠️ {failed_pages} failed")
+
+    if st.session_state.session_warning:
+        st.sidebar.warning(st.session_state.session_warning)
+    waiting = [entry for entry in st.session_state.unmatched_lines if entry.text is not None]
+    if waiting:
+        on_pages = sorted({entry.page for entry in waiting if entry.page is not None})
+        st.sidebar.warning(
+            f"Saved corrections without a place: {len(waiting)}"
+            + (f" (pages {', '.join(map(str, on_pages))})" if on_pages else "")
+        )
 
     unread = pages_without_answers(doc)
     if unread:
@@ -725,6 +814,7 @@ if st.session_state.review_document is not None:
         st.session_state.ground_truth_lines.clear()
         st.session_state.edited_lines.clear()
         st.session_state.undo_log.clear()
+        st.session_state.placements.clear()
         st.session_state.dirty = True
         for p in doc.pages:
             for line_ in p.lines:
@@ -734,10 +824,12 @@ if st.session_state.review_document is not None:
     # --- Save session ---
     st.sidebar.divider()
     if st.sidebar.button("💾 Save session", use_container_width=True):
-        _save_session(file_name, file_bytes)
-        st.session_state.dirty = False
-        st.session_state.confirm_new = False
-        st.sidebar.success("Session saved")
+        saved = _save_session(file_name, file_bytes)
+        if isinstance(saved, Err):
+            st.sidebar.error(str(saved.error))
+        else:
+            st.session_state.confirm_new = False
+            st.sidebar.success("Session saved")
 
     # Session state and the JSON session file are UI scratch space; the
     # corrections store is the durable ground-truth record the training
@@ -768,11 +860,16 @@ if st.session_state.review_document is not None:
                 # Saved at once: `committed_lines` survives a reload only in the
                 # session file, and a reload that forgot it would commit the same
                 # rows again. This also saves the edits, which were just committed.
-                _save_session(file_name, file_bytes)
-                st.session_state.dirty = False
-                st.sidebar.success(
-                    f"Committed {outcome.value} corrections for training; session saved"
-                )
+                saved = _save_session(file_name, file_bytes)
+                if isinstance(saved, Err):
+                    st.session_state.dirty = True
+                    st.sidebar.error(
+                        f"Committed {outcome.value} corrections for training, but {saved.error}"
+                    )
+                else:
+                    st.sidebar.success(
+                        f"Committed {outcome.value} corrections for training; session saved"
+                    )
     if st.sidebar.button("↩ Undo last action", disabled=not len(st.session_state.undo_log)):
         undone = st.session_state.undo_log.undo(_stores())
         if undone is not None:
@@ -780,6 +877,9 @@ if st.session_state.review_document is not None:
             # back on the next run, undoing the undo. Drop its state so it is
             # rebuilt from the restored text.
             _forget_widgets(undone.key)
+            placed = st.session_state.placements.pop(len(st.session_state.undo_log), None)
+            if placed is not None:  # the placement is undone: the saved text needs a place again
+                st.session_state.unmatched_lines += (placed,)
             st.session_state.dirty = True
         st.rerun()
 
@@ -989,6 +1089,7 @@ if st.session_state.review_document is not None:
                     )
                     st.text(page.unverified_text)
             _render_proofread_report(page)
+            _render_unmatched(page, {p.number for p in doc.pages})
 
             for line in page.lines:
                 display = _final_text(line)

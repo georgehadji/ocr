@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import Enum, StrEnum
@@ -276,6 +277,11 @@ class UnreadablePage:
 def page_scoped_id(page_number: int, local_id: str) -> str:
     """Line ids are unique per document: engines number lines per page."""
     return f"p{page_number}-{local_id}"
+
+
+def document_id(data: bytes) -> str:
+    """Names a document by its content. Session files on disk use it: never change it."""
+    return hashlib.sha256(data).hexdigest()[:16]
 
 
 @dataclass(frozen=True, slots=True)

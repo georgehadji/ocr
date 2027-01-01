@@ -8,6 +8,8 @@ in another, which is how edit mode crashed with ``NameError`` (audit [9]).
 from __future__ import annotations
 
 import io
+import json
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -33,6 +35,7 @@ from omniocr.domain.models import (  # noqa: E402
     RegionType,
     Script,
     Suggestion,
+    document_id,
 )
 from omniocr.domain.proofreading import LineText, ProofreadReport  # noqa: E402
 from omniocr.infrastructure.review import build_review_document  # noqa: E402
@@ -305,8 +308,6 @@ def test_committing_saves_the_session_so_a_reload_cannot_commit_again(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """``committed_lines`` lives in the session file; left unsaved, a reload forgets it."""
-    import json
-
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / ".omniocr").mkdir()
@@ -425,3 +426,197 @@ def test_the_files_leave_out_a_folio_and_say_so() -> None:
 
     assert not app.exception
     assert any("Left out of the files: 1 running" in c.value for c in app.sidebar.caption)
+
+
+# ---------- Opening a document: what a saved session may and may not restore ----------
+
+
+class _Upload(io.BytesIO):
+    name = "book.pdf"
+
+    def __init__(self, content: bytes, file_id: str) -> None:
+        super().__init__(content)
+        self.file_id = file_id
+
+
+class _Books:
+    """Uploads that go through the real script, with recognition replaced by given lines.
+
+    Lines are numbered from the top of the page, as the engines number them.
+    """
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
+        self.sessions = home / ".omniocr" / "sessions"
+        self._content = b""
+        self._uploads = 0
+        self._lines: tuple[str, ...] | None = None
+        self._app = AppTest.from_file(str(_UI), default_timeout=60)
+        monkeypatch.setattr(Path, "home", lambda: home)
+        monkeypatch.setattr(DeltaGenerator, "file_uploader", lambda *a, **k: self._upload())
+        monkeypatch.setattr(composition, "create_ensemble_pipeline", lambda **k: self)
+
+    def open(self, content: bytes, *lines: str, fails: bool = False) -> AppTest:
+        """Upload ``content``; recognition finds ``lines``, or raises."""
+        self._content, self._lines = content, None if fails else lines
+        self._uploads += 1
+        return self._app.run()
+
+    def reopen(self, content: bytes, *lines: str, fails: bool = False) -> AppTest:
+        """The same in a new browser session."""
+        self._app = AppTest.from_file(str(_UI), default_timeout=60)
+        return self.open(content, *lines, fails=fails)
+
+    def _upload(self) -> io.BytesIO:
+        return _Upload(self._content, str(self._uploads))
+
+    def count_pages(self, document: bytes) -> int:
+        return 1
+
+    def run_iteratively(
+        self, document: bytes, context: object
+    ) -> Iterator[tuple[int, DocumentPage]]:
+        if self._lines is None:
+            raise RuntimeError("no engine")
+        yield (
+            1,
+            DocumentPage(
+                number=1,
+                width=600,
+                height=800,
+                lines=tuple(
+                    OCRLine(f"p1-l{i}", text, Confidence(90.0), BBox(10, 50 * i, 300, 30))
+                    for i, text in enumerate(self._lines)
+                ),
+            ),
+        )
+
+
+@pytest.fixture
+def books(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Books:
+    return _Books(monkeypatch, tmp_path)
+
+
+def _accept_and_save(app: AppTest, line_id: str, text: str) -> None:
+    app.text_area(key=f"ta_{line_id}").set_value(text).run()
+    _click(app, "💾 Save session")
+    assert app.session_state["dirty"] is False
+
+
+def test_a_restored_session_follows_its_line_to_a_new_id(books: _Books) -> None:
+    _accept_and_save(books.open(b"A", "πρώτη", "δευτέρα"), "p1-l1", "δευτέρα γραμμή")
+
+    app = books.reopen(b"A", "νέα", "πρώτη", "δευτέρα")
+
+    assert not app.exception
+    assert app.session_state["edited_lines"] == {"p1-l2": "δευτέρα γραμμή"}
+    assert "πρώτη" in _shown(app)
+
+
+def test_a_failed_book_leaves_nothing_for_the_next_one(books: _Books) -> None:
+    """Book B has the same line, so nothing but the reset keeps A's text out of it."""
+    _accept_and_save(books.open(b"A", "κείμενο"), "p1-l0", "text of A")
+
+    app = books.reopen(b"A", fails=True)
+    assert any("OCR failed" in e.value for e in app.error)
+    app = books.open(b"B", "κείμενο")
+
+    assert app.session_state["edited_lines"] == {}
+    assert app.session_state["unmatched_lines"] == ()
+    assert len(app.session_state["undo_log"]) == 0
+    assert "text of A" not in _shown(app)
+
+
+def test_a_half_written_session_is_set_aside_and_the_book_opens(books: _Books) -> None:
+    _accept_and_save(books.open(b"A", "α"), "p1-l0", "ά")
+    (path,) = books.sessions.glob("*.json")
+    path.write_bytes(path.read_bytes()[:40])
+
+    app = books.reopen(b"A", "α")
+
+    assert not app.exception
+    assert app.session_state["review_document"] is not None
+    (kept,) = books.sessions.iterdir()
+    assert any(kept.name in w.value for w in app.sidebar.warning)
+
+
+def test_a_session_that_cannot_be_set_aside_stops_before_a_save_can_replace_it(
+    books: _Books, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def locked(self: Path, target: Path) -> Path:
+        raise PermissionError("locked")
+
+    _accept_and_save(books.open(b"A", "α"), "p1-l0", "ά")
+    (path,) = books.sessions.glob("*.json")
+    path.write_bytes(b"{")
+    monkeypatch.setattr(Path, "rename", locked)
+
+    app = books.reopen(b"A", "α")
+
+    assert app.session_state["review_document"] is None
+    assert any("locked" in e.value for e in app.error)
+
+
+def _old_session(books: _Books, content: bytes, **keys: object) -> None:
+    """A session file as written before it recorded the lines."""
+    books.sessions.mkdir(parents=True)
+    (books.sessions / f"{document_id(content)}.json").write_text(json.dumps(keys), encoding="utf-8")
+
+
+def _unmatched(app: AppTest) -> list[str | None]:
+    return [entry.text for entry in app.session_state["unmatched_lines"]]
+
+
+def test_an_old_session_is_listed_not_applied_and_kept_by_every_save(books: _Books) -> None:
+    _old_session(books, b"A", ground_truth_lines={"p1-l0": "ά"})
+
+    app = books.open(b"A", "α")
+    for _ in range(2):
+        assert app.session_state["ground_truth_lines"] == {}
+        assert _unmatched(app) == ["ά"]
+        assert any("without a place: 1 (pages 1)" in w.value for w in app.sidebar.warning)
+        assert any("Your text: ά" in t.value for t in app.text)
+        _click(app, "💾 Save session")
+        app = books.reopen(b"A", "α")
+
+
+def test_the_reviewer_places_a_saved_text_and_can_undo_it(books: _Books) -> None:
+    _old_session(books, b"A", ground_truth_lines={"p1-l0": "ά"}, committed_lines={"p1-l0": "ά"})
+    app = books.open(b"A", "α", "β")
+
+    app.selectbox(key="un_line_1_0").set_value("2: β").run()
+    app.button(key="un_place_1_0").click().run()
+    assert app.session_state["ground_truth_lines"] == {"p1-l1": "ά"}
+    # Already in the training store: placing it must not commit it again.
+    assert app.session_state["committed_lines"] == {"p1-l1": "ά"}
+    assert _unmatched(app) == []
+
+    _click(app, "↩ Undo last action")
+    assert app.session_state["ground_truth_lines"] == {}
+    assert _unmatched(app) == ["ά"]
+
+
+def test_a_discarded_entry_is_gone_after_a_save(books: _Books) -> None:
+    _old_session(books, b"A", edited_lines={"p1-l0": "ά"})
+    app = books.open(b"A", "α")
+
+    app.button(key="un_drop_1_0").click().run()
+    assert app.session_state["dirty"] is True
+    _click(app, "💾 Save session")
+
+    assert _unmatched(books.reopen(b"A", "α")) == []
+
+
+def test_a_failed_save_is_shown_and_the_work_stays_unsaved(
+    books: _Books, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(source: object, target: object) -> None:
+        raise OSError("disk full")
+
+    app = books.open(b"A", "α")
+    app.text_area(key="ta_p1-l0").set_value("ά").run()
+    monkeypatch.setattr("os.replace", full)
+
+    app = _click(app, "💾 Save session")
+
+    assert any("disk full" in e.value for e in app.sidebar.error)
+    assert app.session_state["dirty"] is True
